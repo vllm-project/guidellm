@@ -11,7 +11,7 @@ for terminal display.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
@@ -26,10 +26,18 @@ from guidellm.benchmark.schemas import (
     GenerativeMetricsSummary,
 )
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
-from guidellm.schemas import DistributionSummary, StatusDistributionSummary
+from guidellm.schemas import (
+    DistributionMetric,
+    DistributionSummary,
+    FloatMetric,
+    Metric,
+    MetricFilter,
+    StatusDistributionSummary,
+)
 from guidellm.schemas.benchmark import BenchmarkOutputArgs
 from guidellm.utils.console import Colors, Console, StatusIcons
 from guidellm.utils.functions import safe_format_number, safe_format_timestamp
+from guidellm.utils.metrics import metric_key
 
 __all__ = [
     "GenerativeBenchmarkerConsole",
@@ -320,6 +328,8 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
         self.print_audio_table(report)
         self.print_tool_call_table(report)
         self.print_request_counts_table(report)
+        self.print_speculative_decoding_table(report)
+        self.print_speculative_positions_table(report)
         self.print_request_latency_table(report)
         self.print_server_throughput_table(report)
         self.print_slo_attainment_table(report)
@@ -656,6 +666,166 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
             headers,
             values,
             title="Request Token Statistics (Completed Requests)",
+        )
+
+    @staticmethod
+    def _add_speculative_metric_columns(
+        columns: ConsoleTableColumnsCollection,
+        entries: Mapping[str, Metric | None],
+        family: str,
+        filters: Sequence[MetricFilter],
+        group: str,
+        units: str,
+        scale: float = 1.0,
+    ) -> None:
+        distribution = entries.get(
+            metric_key(f"speculative_decoding.{family}", filters)
+        )
+        pooled = entries.get(
+            metric_key(f"speculative_decoding.pooled_{family}", filters)
+        )
+        stats = (
+            distribution
+            if isinstance(distribution, DistributionMetric) and distribution.count
+            else None
+        )
+        for label, value in (
+            ("Pooled", pooled.value if isinstance(pooled, FloatMetric) else None),
+            ("Mean", stats.mean if stats is not None else None),
+            ("Mdn", stats.median if stats is not None else None),
+            ("p95", stats.percentiles.p95 if stats is not None else None),
+        ):
+            columns.add_value(
+                None if value is None else value * scale,
+                group=group,
+                name=units,
+                units=label,
+                precision=2,
+            )
+
+    def print_speculative_decoding_table(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        """
+        Print overall and phase speculative decoding metrics for completed requests.
+
+        :param report: The benchmark report containing optional speculative summaries
+        """
+        columns = ConsoleTableColumnsCollection()
+        for benchmark in report.benchmarks:
+            entries = benchmark.metrics.metric_entries
+            first_row = True
+            for phase, phase_value in (
+                ("Reasoning", "reasoning"),
+                ("Output", "content"),
+                ("Total", None),
+            ):
+                filters = (
+                    []
+                    if phase_value is None
+                    else [MetricFilter(key="generation_phase", value=phase_value)]
+                )
+                if not isinstance(
+                    entries.get(
+                        metric_key("speculative_decoding.acceptance_length", filters)
+                    ),
+                    DistributionMetric,
+                ):
+                    continue
+                columns.add_value(
+                    str(benchmark.config.strategy) if first_row else "",
+                    group="Benchmark",
+                    name="Strategy",
+                    type_="text",
+                )
+                columns.add_value(phase, group="Benchmark", name="Phase", type_="text")
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "acceptance_length",
+                    filters,
+                    "Acceptance Length",
+                    "tok/step",
+                )
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "acceptance_rate",
+                    filters,
+                    "Draft Acceptance Rate",
+                    "%",
+                )
+                first_row = False
+        if not columns:
+            return
+        headers, values = columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Speculative Decoding Summary (Completed Requests)",
+        )
+
+    def print_speculative_positions_table(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        """
+        Print overall cumulative and conditional acceptance by draft position.
+
+        :param report: The benchmark report containing optional speculative summaries
+        """
+        columns = ConsoleTableColumnsCollection()
+        for benchmark in report.benchmarks:
+            entries = benchmark.metrics.metric_entries
+            positions = sorted(
+                {
+                    int(item.value)
+                    for metric in entries.values()
+                    if isinstance(metric, DistributionMetric)
+                    and metric.name == "speculative_decoding.cumulative_acceptance"
+                    and len(metric.filters) == 1
+                    for item in metric.filters
+                    if item.key == "draft_position"
+                    and item.value.isascii()
+                    and item.value.isdecimal()
+                    and int(item.value) > 0
+                }
+            )
+            for index, position in enumerate(positions):
+                filters = [MetricFilter(key="draft_position", value=str(position))]
+                columns.add_value(
+                    str(benchmark.config.strategy) if index == 0 else "",
+                    group="Benchmark",
+                    name="Strategy",
+                    type_="text",
+                )
+                columns.add_value(position, group="Draft", name="Position", precision=0)
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "cumulative_acceptance",
+                    filters,
+                    "Cumulative Acceptance",
+                    "%",
+                    scale=100.0,
+                )
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "conditional_acceptance",
+                    filters,
+                    "Conditional Acceptance",
+                    "%",
+                    scale=100.0,
+                )
+        if not columns:
+            return
+        headers, values = columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Speculative Acceptance by Draft Position (Completed Requests)",
         )
 
     def print_request_latency_table(self, report: GenerativeBenchmarksReport):
