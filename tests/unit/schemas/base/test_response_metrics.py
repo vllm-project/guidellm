@@ -104,6 +104,7 @@ def test_timing_only_and_legacy_dictionary_inputs():
     )
     assert isinstance(stats.response_metrics, VLLMRequestMetrics)
     assert stats.response_metrics.model_dump(exclude_unset=True) == raw
+    assert stats.response_metrics.speculative_decoding is None
 
 
 @pytest.mark.regression

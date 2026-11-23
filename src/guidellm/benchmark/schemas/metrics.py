@@ -18,7 +18,8 @@ from typing import ClassVar, Literal, TypeAlias
 
 from pydantic import Field, computed_field, model_validator
 
-from guidellm.benchmark.metric_definitions import MetricDefinitionFactory
+from guidellm.benchmark.metrics.metric_definitions import MetricDefinitionFactory
+from guidellm.benchmark.metrics.speculative import speculative_metric_definitions
 from guidellm.benchmark.schemas.accumulator import (
     GenerativeBenchmarkAccumulator,
 )
@@ -1160,7 +1161,9 @@ class GenerativeMetrics(StandardBaseDict):
     """
 
     __pydantic_extra__: dict[str, Metric | None] = Field(init=False)
-    _metric_factories: ClassVar[tuple[MetricDefinitionFactory, ...]] = ()
+    _metric_factories: ClassVar[tuple[MetricDefinitionFactory, ...]] = (
+        speculative_metric_definitions,
+    )
 
     @property
     def metric_entries(self) -> Mapping[str, Metric | None]:
