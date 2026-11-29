@@ -11,6 +11,7 @@ performance metrics for request processing and queueing behavior.
 
 from __future__ import annotations
 
+import math
 from typing import Literal, TypeAlias
 
 from pydantic import Field, computed_field
@@ -712,6 +713,19 @@ class GenerativeAudioMetricsSummary(StandardBaseDict):
     continuity_ok_rate: GenerativeMetricsSummary | None = Field(
         default=None, description="Streaming continuity indicator distribution"
     )
+    audio_throughput: float | None = Field(
+        default=None,
+        description=(
+            "Total generated audio duration divided by wall-clock benchmark duration"
+        ),
+    )
+    aggregate_rtf: float | None = Field(
+        default=None,
+        description=(
+            "Total audio-completion latency gathered as a function of generated "
+            "audio duration"
+        ),
+    )
 
     @classmethod
     def compile(
@@ -1399,6 +1413,92 @@ class GenerativeMetrics(StandardBaseDict):
         )
 
     @classmethod
+    def _compile_audio(
+        cls,
+        successful: list[GenerativeRequestStats],
+        incomplete: list[GenerativeRequestStats],
+        errored: list[GenerativeRequestStats],
+        measurement_time_s: float | int,
+    ) -> GenerativeAudioMetricsSummary:
+        """
+        Compile audio distributions, throughput, and aggregate RTF.
+
+        :param cls: GenerativeMetrics class invoking the compiler.
+        :param successful: Successfully completed requests used for audio rates.
+        :param incomplete: Incomplete requests included in audio distributions.
+        :param errored: Failed requests included in audio distributions.
+        :param measurement_time_s: Measured benchmark window in seconds.
+        :return: Audio metrics summary with distributions and available aggregate rates.
+        :raises OverflowError: If accumulated weighted RTF exceeds floating-point range.
+        :raises ValidationError: If the compiled audio summary fails schema validation.
+        """
+        audio_summary = GenerativeAudioMetricsSummary.compile(
+            successful=successful,
+            incomplete=incomplete,
+            errored=errored,
+        )
+
+        successful_output_seconds = None
+        if (
+            audio_summary.seconds is not None
+            and audio_summary.seconds.output is not None
+        ):
+            successful_output_seconds = audio_summary.seconds.output.successful
+
+        total_output_audio_s = (
+            successful_output_seconds.total_sum
+            if successful_output_seconds is not None
+            and successful_output_seconds.count > 0
+            else None
+        )
+
+        audio_throughput = None
+        if (
+            total_output_audio_s is not None
+            and math.isfinite(total_output_audio_s)
+            and math.isfinite(measurement_time_s)
+            and measurement_time_s > 0
+        ):
+            audio_throughput = total_output_audio_s / measurement_time_s
+
+        rtf_duration_pairs: list[tuple[float, float]] = []
+        for request in successful:
+            duration = request.output_metrics.audio_seconds
+            request_rtf = request.output_metrics.audio_rtf
+
+            if duration is None or request_rtf is None:
+                continue
+
+            duration = float(duration)
+            request_rtf = float(request_rtf)
+
+            if (
+                math.isfinite(duration)
+                and duration > 0
+                and math.isfinite(request_rtf)
+                and request_rtf >= 0
+            ):
+                rtf_duration_pairs.append((request_rtf, duration))
+
+        aggregate_rtf = None
+        paired_audio_s = math.fsum(
+            duration for _request_rtf, duration in rtf_duration_pairs
+        )
+        if paired_audio_s > 0:
+            aggregate_rtf = (
+                math.fsum(
+                    request_rtf * duration
+                    for request_rtf, duration in rtf_duration_pairs
+                )
+                / paired_audio_s
+            )
+
+        audio_summary.audio_throughput = audio_throughput
+        audio_summary.aggregate_rtf = aggregate_rtf
+
+        return audio_summary
+
+    @classmethod
     def compile(cls, accumulator: GenerativeBenchmarkAccumulator) -> GenerativeMetrics:
         """
         Compile comprehensive generative metrics from benchmark accumulator.
@@ -1507,6 +1607,13 @@ class GenerativeMetrics(StandardBaseDict):
             errored=errored,
             start_time=start_time,
             end_time=end_time,
+        )
+
+        audio_metrics_summary = cls._compile_audio(
+            successful=successful,
+            incomplete=incomplete,
+            errored=errored,
+            measurement_time_s=end_time - start_time,
         )
 
         return GenerativeMetrics(
@@ -1717,9 +1824,7 @@ class GenerativeMetrics(StandardBaseDict):
             video=GenerativeVideoMetricsSummary.compile(
                 successful=successful, incomplete=incomplete, errored=errored
             ),
-            audio=GenerativeAudioMetricsSummary.compile(
-                successful=successful, incomplete=incomplete, errored=errored
-            ),
+            audio=audio_metrics_summary,
             tool_call=GenerativeToolCallMetricsSummary.compile(
                 successful=successful, incomplete=incomplete, errored=errored
             ),

@@ -494,10 +494,7 @@ class OpenAIHTTPBackend(Backend):
             )
 
         duration = response.output_metrics.audio_seconds
-        if duration is None:
-            return
-        if duration <= 0:
-            response.output_metrics.audio_rtf = 0.0
+        if duration is None or duration <= 0:
             return
         if request_start is None:
             return

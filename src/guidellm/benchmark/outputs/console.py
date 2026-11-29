@@ -552,7 +552,7 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
             title="Audio Metrics Statistics (Completed Requests)",
             metric_groups=[
                 ("tokens", "Tokens"),
-                ("samples", "Samples"),
+                ("samples", "Frames"),
                 ("seconds", "Seconds"),
                 ("bytes", "Bytes"),
             ],
@@ -580,6 +580,7 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
                 "continuity_ok_rate": ("Rate 0-1", ("mean",)),
             },
         )
+        self._print_audio_benchmark_summary(report)
 
     def print_tool_call_table(self, report: GenerativeBenchmarksReport):
         """
@@ -971,6 +972,84 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
                 (columns[f"{metric_attr}.input"], columns[f"{metric_attr}.output"])
                 for metric_attr, _ in metric_groups
             ],
+        )
+
+    def _print_audio_benchmark_summary(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        summary_columns = ConsoleTableColumnsCollection()
+        has_audio_summary = False
+
+        for benchmark in report.benchmarks:
+            audio = benchmark.metrics.audio
+
+            successful_output_seconds = None
+            if audio.seconds is not None and audio.seconds.output is not None:
+                successful_output_seconds = audio.seconds.output.successful
+
+            generated_audio_s = (
+                successful_output_seconds.total_sum
+                if successful_output_seconds is not None
+                and successful_output_seconds.count > 0
+                else None
+            )
+            measured_duration_s = (
+                benchmark.duration if generated_audio_s is not None else None
+            )
+
+            has_audio_summary = has_audio_summary or any(
+                value is not None
+                for value in (
+                    generated_audio_s,
+                    audio.audio_throughput,
+                    audio.aggregate_rtf,
+                )
+            )
+
+            summary_columns.add_value(
+                str(benchmark.config.strategy),
+                group="Benchmark",
+                name="Strategy",
+                type_="text",
+            )
+            summary_columns.add_value(
+                generated_audio_s,
+                group="Audio summary",
+                name="Generated output audio",
+                units="Sec",
+                precision=3,
+            )
+            summary_columns.add_value(
+                measured_duration_s,
+                group="Audio summary",
+                name="Measured duration",
+                units="Sec",
+                precision=3,
+            )
+            summary_columns.add_value(
+                audio.audio_throughput,
+                group="Audio summary",
+                name="Audio throughput",
+                units="audio s / wall s",
+                precision=3,
+            )
+            summary_columns.add_value(
+                audio.aggregate_rtf,
+                group="Audio summary",
+                name="Aggregate RTF",
+                units="Ratio",
+                precision=3,
+            )
+
+        if not has_audio_summary:
+            return
+
+        headers, values = summary_columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Audio Benchmark Summary",
         )
 
     def _print_inp_out_tables(

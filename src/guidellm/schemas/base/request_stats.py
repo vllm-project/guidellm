@@ -456,9 +456,13 @@ class GenerativeRequestStats(StandardBaseDict):
             return self.output_metrics.audio_rtf
 
         duration = self.output_metrics.audio_seconds
-        latency = self.request_latency
         if duration is not None and duration <= 0:
-            return 0.0
+            return None
+
+        if self.output_metrics.audio_rtf is not None:
+            return self.output_metrics.audio_rtf
+
+        latency = self.request_latency
         if duration is None or latency is None:
             return None
         return latency / duration

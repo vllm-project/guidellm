@@ -2828,6 +2828,7 @@ class SpeechRequestHandler(OpenAIRequestHandler):
     """
 
     raw_response: ClassVar[bool] = True
+    audio_rtf_uses_last_audio_payload: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()

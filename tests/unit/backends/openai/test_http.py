@@ -23,6 +23,7 @@ from guidellm.backends.openai.http import OpenAIHTTPBackend
 from guidellm.backends.openai.request_handlers import (
     OpenAIRequestHandler,
     OpenAIRequestHandlerFactory,
+    SpeechRequestHandler,
 )
 from guidellm.mock_server.multimodal import mock_pcm16, mock_wav
 from guidellm.schemas import (
@@ -925,6 +926,75 @@ class TestOpenAIHTTPBackend:
             await consume_response()
 
         assert len(yielded) == expected_yields
+
+
+class TestSpeechAudioResponseTimings:
+    """Tests for SpeechRequestHandler audio timing behavior."""
+
+    @pytest.mark.regression
+    def test_uses_last_audio_payload_boundary(self) -> None:
+        """Verify SpeechRequestHandler measures RTF through the last audio payload.
+
+        :param self: Test class instance.
+        :return: None.
+        :raises AssertionError: If TTFP or RTF differs from the Speech handler boundary.
+        ## WRITTEN BY AI ##
+        """
+        response = GenerationResponse(
+            request_id="speech-audio",
+            request_args=None,
+            output_metrics=UsageMetrics(audio_seconds=2),
+        )
+        timings = RequestTimings(
+            request_start=10,
+            first_audio_iteration=11,
+            last_audio_iteration=12,
+            request_end=14,
+        )
+
+        OpenAIHTTPBackend._update_audio_response_timings(
+            response,
+            timings,
+            SpeechRequestHandler(),
+        )
+
+        assert response.output_metrics.audio_ttfp_ms == 1000
+        assert response.output_metrics.audio_rtf == 1.0
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize("duration", [None, 0, -1])
+    def test_audio_response_timings_omit_rtf_for_missing_or_invalid_duration(
+        self,
+        duration: float | None,
+    ) -> None:
+        """Omit speech RTF when audio duration is unavailable or nonpositive.
+
+        :param self: Test class instance.
+        :param duration: Missing, zero, or negative generated-audio duration.
+        :return: None.
+        :raises AssertionError: If invalid duration produces an RTF or changes TTFP.
+        ## WRITTEN BY AI ##
+        """
+        response = GenerationResponse(
+            request_id="speech-audio",
+            request_args=None,
+            output_metrics=UsageMetrics(audio_seconds=duration),
+        )
+        timings = RequestTimings(
+            request_start=10,
+            first_audio_iteration=11,
+            last_audio_iteration=12,
+            request_end=14,
+        )
+
+        OpenAIHTTPBackend._update_audio_response_timings(
+            response,
+            timings,
+            SpeechRequestHandler(),
+        )
+
+        assert response.output_metrics.audio_ttfp_ms == 1000
+        assert response.output_metrics.audio_rtf is None
 
 
 class TestOpenAIBackendToolCallMissingBehavior:

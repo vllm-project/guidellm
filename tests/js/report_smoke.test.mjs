@@ -65,4 +65,69 @@ test("multi-run HTML populates KPIs, comparison rows, and Performance SVGs", asy
   );
   assert.ok(perfSvg, "expected an SVG after switching to Performance");
   assert.equal(perfSvg.getAttribute("role"), "img");
+
+  const modalitySections = document.getElementById("modality-sections");
+  assert.ok(modalitySections, "expected the modality details container");
+
+  const audioCard = Array.from(
+    modalitySections.querySelectorAll(".card"),
+  ).find((card) =>
+    card.querySelector("h3")?.textContent.includes("Audio metrics"),
+  );
+  assert.ok(audioCard, "expected the Audio metrics card");
+
+  const frameMetric = Array.from(
+    audioCard.querySelectorAll(".modality-metric"),
+  ).find(
+    (section) => section.querySelector("h4")?.textContent.trim() === "Frames",
+  );
+  assert.ok(frameMetric, "expected the Frames metric section");
+  assert.doesNotMatch(
+    frameMetric.textContent,
+    /\bSamples\b/,
+    "the displayed metric label should be Frames",
+  );
+
+  const frameRows = Array.from(frameMetric.querySelectorAll("tbody tr"));
+  assert.ok(
+    frameRows.some((row) => row.cells[3].textContent.trim() === "2400"),
+    "expected the raw output frame value 2400 in the report",
+  );
+
+  const audioSummary = Array.from(
+    audioCard.querySelectorAll(".modality-metric"),
+  ).find(
+    (section) =>
+      section.querySelector("h4")?.textContent.trim() ===
+      "Benchmark-level audio metrics",
+  );
+  assert.ok(audioSummary, "expected the benchmark-level audio summary");
+
+  const summaryTable = audioSummary.querySelector("table");
+  assert.ok(summaryTable, "expected the audio summary table");
+
+  const summaryHeaders = Array.from(
+    summaryTable.querySelectorAll("thead th"),
+    (cell) => cell.textContent.trim(),
+  );
+  assert.deepEqual(summaryHeaders, [
+    "Run",
+    "Generated output audio [s]",
+    "Measured duration [s]",
+    "Audio throughput [audio s / wall s]",
+    "Aggregate RTF",
+  ]);
+
+  const summaryRows = summaryTable.querySelectorAll("tbody tr");
+  assert.equal(summaryRows.length, 1);
+
+  const summaryCells = Array.from(summaryRows[0].cells, (cell) =>
+    cell.textContent.trim(),
+  );
+  assert.deepEqual(summaryCells.slice(1), [
+    "2.00",
+    "10.0",
+    "0.20",
+    "1.17",
+  ]);
 });
