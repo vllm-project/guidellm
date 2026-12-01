@@ -1673,21 +1673,21 @@ class GenerativeMetrics(StandardBaseDict):
             ),
             # General token stats
             prompt_token_count=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.prompt_tokens or 0.0,
+                function=lambda req: req.prompt_tokens,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
                 uncertainty=uncertainty,
             ),
             output_token_count=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.output_tokens or 0.0,
+                function=lambda req: req.output_tokens,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
                 uncertainty=uncertainty,
             ),
             total_token_count=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.total_tokens or 0.0,
+                function=lambda req: req.total_tokens,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
@@ -1710,7 +1710,7 @@ class GenerativeMetrics(StandardBaseDict):
             # TODO: Need to evaluate closed=False vs closed=True for first-token
             # latencies. See github.com/vllm-project/guidellm/issues/1078
             time_to_first_token_ms=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.time_to_first_token_ms or 0.0,
+                function=lambda req: req.time_to_first_token_ms,
                 successful=first_token_requests[0],
                 incomplete=first_token_requests[1],
                 errored=first_token_requests[2],

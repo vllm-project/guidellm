@@ -393,6 +393,72 @@ def _make_accumulator(
 
 
 @pytest.mark.regression
+def test_compile_skips_missing_token_and_ttft_values_but_preserves_zero():
+    """Skip missing metrics while retaining measured zero values.
+
+    :return: None.
+    :raises AssertionError: If missing values are included or measured zeroes
+        are omitted.
+    ## WRITTEN BY AI ##
+    """
+    missing = GenerativeRequestStats(
+        request_id="missing-usage",
+        info=RequestInfo(
+            request_id="missing-usage",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(
+            text_words=3,
+            text_characters=13,
+        ),
+        output_metrics=UsageMetrics(
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+        ),
+    )
+    measured_zero = GenerativeRequestStats(
+        request_id="measured-zero",
+        info=RequestInfo(
+            request_id="measured-zero",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_start=10.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(text_tokens=0),
+        output_metrics=UsageMetrics(text_tokens=0),
+    )
+
+    metrics = GenerativeMetrics.compile(
+        _make_accumulator(
+            [missing, measured_zero],
+            start_time=9.0,
+            end_time=12.0,
+        )
+    )
+
+    for distribution in (
+            metrics.prompt_token_count,
+            metrics.output_token_count,
+            metrics.total_token_count,
+            metrics.time_to_first_token_ms,
+    ):
+        assert distribution.successful.count == 1
+        assert distribution.successful.mean == 0.0
+
+
+@pytest.mark.regression
 def test_compile_filters_token_and_ttft_events_to_measurement_window():
     """
     Token rates and TTFT include only events that overlap the measurement window.

@@ -167,8 +167,8 @@ class UsageMetrics(StandardBaseDict):
     unclassified_total_tokens: int | None = Field(
         default=None,
         description=(
-            "Aggregate token total, used internally only when per-modality "
-            "tokens break isn't available."
+            "Aggregate token total, used internally only when a per-modality "
+            "tokens tokens breakdown isn't available."
         ),
     )
     # Audio stats

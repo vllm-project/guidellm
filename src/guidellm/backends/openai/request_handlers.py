@@ -347,10 +347,10 @@ def _validate_wav_trailing_chunks(
 
 def _is_riff_wave(data: bytes) -> bool:
     """
-    Return whether the bytes begin with a RIFF/WAVE header.
-
+    Return whether the bytes begin with a WAV header.
+    This checks for the RIFF/WAVE container signature.
     :param data: Audio response bytes.
-    :return: True if the RIFF/WAVE header is present; otherwise, False.
+    :return: True if the WAV header is present; otherwise, False.
     """
     return (
         len(data) >= WAV_RIFF_HEADER_SIZE
@@ -2885,8 +2885,6 @@ class SpeechRequestHandler(OpenAIRequestHandler):
     @staticmethod
     def _parse_duration_seconds(value: object) -> float | None:
         """Parse non-negative finite duration metadata, or return None."""
-        if value is None or isinstance(value, bool):
-            return None
         if not isinstance(value, (int, float, str)):
             return None
 
