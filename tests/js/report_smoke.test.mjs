@@ -130,4 +130,13 @@ test("multi-run HTML populates KPIs, comparison rows, and Performance SVGs", asy
     "0.20",
     "1.17",
   ]);
+
+  const interactivityCard = document.getElementById("card-interactivity");
+  assert.ok(interactivityCard, "expected the interactivity card");
+  assert.equal(interactivityCard.hidden, false);
+  const interactivitySvg = await waitFor(() =>
+    document.querySelector("#chart-interactivity svg")
+  );
+  assert.ok(interactivitySvg, "expected an interactivity SVG");
+  assert.equal(interactivitySvg.getAttribute("role"), "img");
 });

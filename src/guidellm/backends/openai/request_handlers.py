@@ -22,6 +22,7 @@ from enum import Enum, auto
 from typing import Any, ClassVar, Protocol, cast
 
 from more_itertools import roundrobin
+from pydantic import ValidationError
 
 from guidellm.backends.openai.common import format_ws_error
 from guidellm.backends.openai.modality_parsers import (
@@ -37,6 +38,7 @@ from guidellm.schemas import (
     ToolCall,
     ToolCallFunction,
     UsageMetrics,
+    VLLMRequestMetrics,
 )
 from guidellm.settings import settings
 from guidellm.utils.audio import (
@@ -786,7 +788,7 @@ def _compile_streaming_response(
         tuple[UsageMetrics, UsageMetrics],
     ],
     streaming_reasoning_texts: list[str] | None = None,
-    response_metrics: dict[str, Any] | None = None,
+    response_metrics: VLLMRequestMetrics | None = None,
 ) -> GenerationResponse:
     """Compile accumulated streaming state into a final response.
 
@@ -966,7 +968,7 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
         self.streaming_texts: list[str] = []
         self.streaming_usage: dict[str, int | dict[str, int]] | None = None
         self.streaming_response_id: str | None = None
-        self.response_metrics: dict[str, Any] | None = None
+        self.response_metrics: VLLMRequestMetrics | None = None
 
     @property
     def last_iteration_had_content(self) -> bool:
@@ -1183,7 +1185,13 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
         :raises NotImplementedError: If the response contains multiple choices.
         """
         if isinstance(metrics := response.get("metrics"), dict):
-            self.response_metrics = metrics
+            try:
+                # TODO: Improve this handling if we end up supporting
+                #       multiple different response formats
+                self.response_metrics = VLLMRequestMetrics.model_validate(metrics)
+            except ValidationError as e:
+                logger.warning("Failed to parse vLLM metrics: {}", e)
+
         choices = response.get("choices", [])
         # vLLM may stream each alternative in a separate event. Check only the
         # first index to keep this shared parsing path constant-time.
@@ -1331,6 +1339,7 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
 
         return UsageMetrics(
             text_tokens=output_text_tokens,
+            reasoning_tokens=output_details.get("reasoning_tokens"),
             text_words=text_words,
             text_characters=text_chars,
             image_tokens=output_image_tokens,
@@ -1384,9 +1393,13 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
 
         return (
             self._extract_input_metrics(usage, metrics),
-            self._extract_output_metrics(usage, metrics, text_words, text_chars),
+            self._extract_output_metrics(
+                usage,
+                metrics,
+                text_words,
+                text_chars,
+            ),
         )
-
 
 @OpenAIRequestHandlerFactory.register("/v1/chat/completions")
 class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
@@ -4393,6 +4406,7 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
                 or usage_metrics.get("output_tokens")
                 or 0
             ),
+            reasoning_tokens=output_details.get("reasoning_tokens"),
             text_words=text_words,
             text_characters=text_chars,
             image_tokens=output_details.get("image_tokens"),
