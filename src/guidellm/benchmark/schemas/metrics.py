@@ -101,6 +101,13 @@ class SchedulerMetrics(StandardBaseDict):
             "from the request generator and actually yielding it (seconds)"
         ),
     )
+    worker_loop_lag: DistributionSummary = Field(
+        default_factory=lambda: DistributionSummary.from_values([]),
+        description=(
+            "Distribution of how late a timer fired on the worker event loops "
+            "while they processed requests (seconds)"
+        ),
+    )
     queued_time_avg: float = Field(
         description="Avg time requests spent in the queue (seconds)"
     )
@@ -167,6 +174,9 @@ class SchedulerMetrics(StandardBaseDict):
             # Scheduler internal performance timings
             generation_delay=DistributionSummary.from_values(
                 scheduler_state.generation_delay_samples
+            ),
+            worker_loop_lag=DistributionSummary.from_values(
+                scheduler_state.worker_loop_lag_samples
             ),
             queued_time_avg=accumulator.scheduler_metrics.queued_time.mean or -1.0,
             resolve_start_delay_avg=(
@@ -953,8 +963,12 @@ class GenerativeTurnMetrics(StandardBaseDict):
                     ),
                     inter_token_latency_ms=StatusDistributionSummary.from_values_function(
                         function=lambda req: (
-                            req.inter_token_latency_ms or 0.0,
-                            (req.output_tokens or 1.0) - 1.0,
+                            None
+                            if req.inter_token_latency_ms is None
+                            else (
+                                req.inter_token_latency_ms,
+                                (req.output_tokens or 1.0) - 1.0,
+                            )
                         ),
                         successful=itl_successful,
                         incomplete=itl_incomplete,
@@ -1090,7 +1104,8 @@ class GenerativeMetrics(StandardBaseDict):
         default=None,
         description=(
             "Dispatch delay for the first request of each conversation. "
-            "Later turns are omitted. None when no first turn has a dispatch delay"
+            "Later turns are omitted. None when the strategy does not define an "
+            "arrival schedule or no first turn has a dispatch delay"
         ),
     )
     request_streaming_iterations_count: StatusDistributionSummary = Field(
@@ -1133,6 +1148,13 @@ class GenerativeMetrics(StandardBaseDict):
     )
     inter_token_latency_ms: StatusDistributionSummary = Field(
         description="Distribution of inter-token latencies in milliseconds"
+    )
+    interactivity: StatusDistributionSummary | None = Field(
+        default=None,
+        description=(
+            "Distribution of per-request interactivity, defined as 1 / "
+            "inter-token latency in seconds, i.e. output tokens per second"
+        ),
     )
     time_to_last_round_trip_ms: StatusDistributionSummary = Field(
         description=(
@@ -1385,6 +1407,7 @@ class GenerativeMetrics(StandardBaseDict):
         scheduled_latency: StatusDistributionSummary | None = None
         predecessor_delay: StatusDistributionSummary | None = None
         scheduling_delay: StatusDistributionSummary | None = None
+        root_dispatch_delay: DistributionSummary | None = None
         if accumulator.config.strategy.defines_arrival_schedule:
             dispatch_delay = StatusDistributionSummary.from_values_function(
                 function=lambda req: req.request_dispatch_delay,
@@ -1411,6 +1434,9 @@ class GenerativeMetrics(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+            )
+            root_dispatch_delay = root_dispatch_delay_distribution(
+                [*successful, *incomplete, *errored],
             )
 
         # First-token and inter-token latencies are windowed by when the first
@@ -1500,9 +1526,7 @@ class GenerativeMetrics(StandardBaseDict):
             request_scheduled_latency=scheduled_latency,
             turn_predecessor_delay=predecessor_delay,
             turn_scheduling_delay=scheduling_delay,
-            root_dispatch_delay=root_dispatch_delay_distribution(
-                [*successful, *incomplete, *errored],
-            ),
+            root_dispatch_delay=root_dispatch_delay,
             request_streaming_iterations_count=StatusDistributionSummary.from_values_function(
                 function=lambda req: req.info.timings.request_iterations or 0.0,
                 successful=successful,
@@ -1556,14 +1580,14 @@ class GenerativeMetrics(StandardBaseDict):
                 uncertainty=uncertainty,
             ),
             time_to_last_round_trip_ms=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.time_to_last_round_trip_ms or 0.0,
+                function=lambda req: req.time_to_last_round_trip_ms,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
                 uncertainty=uncertainty,
             ),
             avg_round_trip_time_ms=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.avg_round_trip_time_ms or 0.0,
+                function=lambda req: req.avg_round_trip_time_ms,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
@@ -1597,14 +1621,27 @@ class GenerativeMetrics(StandardBaseDict):
                 incomplete=incomplete,
                 errored=errored,
             ),
+            # A request without streamed token timings, such as a non-streaming
+            # one, has no ITL. It is skipped rather than recorded as zero-length
+            # gaps weighted by its output tokens.
             inter_token_latency_ms=StatusDistributionSummary.from_values_function(
                 function=lambda req: (
-                    req.inter_token_latency_ms or 0.0,
-                    (req.output_tokens or 1.0) - 1.0,
+                    None
+                    if req.inter_token_latency_ms is None
+                    else (req.inter_token_latency_ms, (req.output_tokens or 1.0) - 1.0)
                 ),
                 successful=after_first_token_requests[0],
                 incomplete=after_first_token_requests[1],
                 errored=after_first_token_requests[2],
+            ),
+            # Derived from ITL but recorded once per request, so each request is
+            # one observation rather than being weighted by its token count.
+            interactivity=StatusDistributionSummary.from_values_function(
+                function=lambda req: req.interactivity,
+                successful=after_first_token_requests[0],
+                incomplete=after_first_token_requests[1],
+                errored=after_first_token_requests[2],
+                uncertainty=uncertainty,
             ),
             prompt_tokens_per_second=StatusDistributionSummary.rate_distribution_from_timings_function(
                 function=lambda req: req.prompt_tokens_timing,

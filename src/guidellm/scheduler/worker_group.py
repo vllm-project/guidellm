@@ -15,7 +15,7 @@ import math
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Generator, Sequence
 from multiprocessing import get_context
 from multiprocessing.context import BaseContext
 from multiprocessing.managers import BaseManager
@@ -28,6 +28,7 @@ from typing_extensions import TypeAliasType
 from guidellm.logger import logger
 from guidellm.scheduler.constraints import Constraint, RequestsExhaustedConstraint
 from guidellm.scheduler.dag import DAGExecutionState
+from guidellm.scheduler.loop_lag import LoopLagHistograms
 from guidellm.scheduler.schemas import (
     BackendInterface,
     ConversationT,
@@ -69,6 +70,18 @@ WorkGroupMessengerT = TypeAliasType(
 IPC types from the prespective of the WorkerProcessGroup, which sends Conversations
 and receives (Response, Request, RequestInfo, SchedulerState) tuples.
 """
+
+
+def _distribute_capacity(total: int, parts: int) -> list[int]:
+    """
+    Split a capacity evenly across worker ranks, front-loading the remainder.
+
+    :param total: Capacity to distribute
+    :param parts: Number of worker ranks
+    :return: Capacity per rank, in rank order, summing to ``total``
+    """
+    base, remainder = divmod(total, parts)
+    return [base + (1 if rank < remainder else 0) for rank in range(parts)]
 
 
 class WorkerProcessGroup(Generic[RequestT, ResponseT]):
@@ -131,6 +144,7 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
         self.constraint_reached_event: Event | None = None
         self.shutdown_event: Event | None = None
         self.error_event: Event | None = None
+        self.loop_lag: LoopLagHistograms | None = None
 
         # Background health monitor, created in create_processes
         self._health_monitor_task: asyncio.Task | None = None
@@ -182,7 +196,13 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
         if num_processes <= 0:
             raise RuntimeError("num_processes resolved to 0; increase limits/config")
 
-        per_proc_max_conc = max_conc // num_processes
+        async_limits = _distribute_capacity(max_conc, num_processes)
+        sessions_limit = self.strategy.sessions_limit
+        session_limits: Sequence[int | None] = (
+            _distribute_capacity(sessions_limit, num_processes)
+            if sessions_limit is not None
+            else [None] * num_processes
+        )
         max_pending_size = max(
             1, math.floor(max_conc * settings.mp_max_pending_buffer_percent)
         )
@@ -233,17 +253,16 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
 
         # Initialize worker processes
         self.processes = []
+        if self.backend.stamps_tokens_on_event_loop:
+            self.loop_lag = LoopLagHistograms(
+                self.mp_context, num_processes, settings.loop_lag_interval
+            )
         self.strategy.init_processes_timings(
             worker_count=num_processes,
             max_concurrency=max_conc,
             mp_context=self.mp_context,
         )
         for rank in range(num_processes):
-            # Distribute any remainder across the first N ranks
-            async_limit = per_proc_max_conc + (
-                1 if rank < (max_conc % num_processes) else 0
-            )
-
             worker = WorkerProcess[RequestT, ResponseT](
                 worker_index=rank,
                 messaging=self.messaging.create_worker_copy(  # type: ignore[arg-type]
@@ -253,7 +272,8 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
                 ),  # The non-group worker lacks the SchedulerState type. Type err.
                 backend=self.backend,
                 strategy=self.strategy,
-                async_limit=async_limit,
+                async_limit=async_limits[rank],
+                session_limit=session_limits[rank],
                 fut_scheduling_time_limit=0.0,
                 startup_barrier=self.startup_barrier,
                 requests_generated_event=self.requests_generated_event,
@@ -263,6 +283,7 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
                 stdout_conn=stdout_writer,
                 stderr_conn=stderr_writer,
                 parent_logger=logger,
+                loop_lag=self.loop_lag,
             )
             proc = self.mp_context.Process(target=worker.run, daemon=False)
             proc.start()
@@ -484,6 +505,7 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
             except Exception as err:  # noqa: BLE001
                 exceptions.append(err)
         self.messaging = None
+        group_state = self.state
         self.state = None
 
         # Clear out create processes values
@@ -493,6 +515,9 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
             )
             exceptions.extend(err for err in join_errors if err is not None)
         self.processes = None
+        if self.loop_lag is not None and group_state is not None:
+            group_state.add_loop_lag(self.loop_lag.samples())
+        self.loop_lag = None
 
         if self._pipe_reader_thread is not None:
             self._pipe_reader_thread.stop()
@@ -763,6 +788,16 @@ class WorkerGroupState(Generic[RequestT, ResponseT]):
             request_info,
             state_update.state,  # inject state for updates to be yielded back
         )
+
+    def add_loop_lag(self, samples: list[tuple[float, float]]) -> None:
+        """
+        Add the workers' event-loop lag to the scheduler state.
+
+        :param samples: ``(lag, count)`` pairs merged from the worker histograms
+        """
+        with self._update_lock:
+            # States already returned share this list, so they include the samples
+            self._state.worker_loop_lag_samples.extend(samples)
 
     def update_stop_events(self, state_update: _StateUpdate) -> None:
         """

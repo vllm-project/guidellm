@@ -35,11 +35,11 @@ GuideLLM 支持提供标准化 LLM 交互 API 的兼容 OpenAI 的 HTTP 服务�
 
 ### vLLM Python 后端
 
-GuideLLM 支持通过 **vLLM Python 后端**（`vllm_python_async`）在同一进程中运行推理。该后端使用 vLLM 的 Python API（`AsyncLLMEngine`），与 GuideLLM 在同一进程中执行推理，无需 HTTP 服务器。有关设置方法、安装选项（容器、现有 vLLM 环境或 pip）和示例，请参阅英文版 [vLLM Python 后端指南](../../guides/vllm-python-backend.md)。
+GuideLLM 支持通过 **vLLM Python 后端**（`vllm_python_async`）在同一进程中运行推理。该后端使用 vLLM 的 Python API（`AsyncLLMEngine`），与 GuideLLM 在同一进程中执行推理，无需 HTTP 服务器。有关设置方法、安装选项（容器、现有 vLLM 环境或 pip）和示例，请参阅[vLLM Python 后端指南](vllm-python-backend.md)。
 
 ### vLLM Python 批处理后端
 
-**vLLM Python 批处理后端**（`vllm_python_batch`）使用 vLLM 的同步 `LLM` 引擎执行面向批处理的推理。请求会进入队列，并按可配置的批次分发，从而减少逐个请求调度的开销。这适合吞吐量基准测试。有关设置方法和示例，请参阅英文版 [vLLM Python 批处理后端指南](../../guides/vllm-python-batch-backend.md)。
+**vLLM Python 批处理后端**（`vllm_python_batch`）使用 vLLM 的同步 `LLM` 引擎执行面向批处理的推理。请求会进入队列，并按可配置的批次分发，从而减少逐个请求调度的开销。这适合吞吐量基准测试。有关设置方法和示例，请参阅[vLLM Python 批处理后端指南](vllm-python-batch-backend.md)。
 
 ## 启动兼容服务器的示例
 
@@ -108,7 +108,9 @@ huggingface-cli download openai/gpt-oss-20b --include "*.json" --local-dir gpt-o
 ```bash
 guidellm run \
   --backend kind=openai_http,target=https://api.openai.com/v1,api_key=sk-...,model=gpt-3.5-turbo \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 也可以使用 JSON：
@@ -133,7 +135,9 @@ API key 用于设置发送给后端服务器的 HTTP 请求头 `Authorization: B
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"meta-llama/Meta-Llama-3.1-8B-Instruct","extras":{"body":{"temperature":0.6,"top_p":0.95,"top_k":20}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 这样，发送给服务器的每个请求体中都会包含 `temperature`、`top_p` 和 `top_k`。
@@ -147,7 +151,9 @@ guidellm run \
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"openai/gpt-oss-20b","extras":{"body":{"ignore_eos":false}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 也可以使用 GuideLLM 的简写 `key=value` 解析格式：
@@ -155,7 +161,9 @@ guidellm run \
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000/v1,model=openai/gpt-oss-20b,extras.body.ignore_eos=false \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 `extras.body` 中的值会合并到请求体，并覆盖默认值，因此 `ignore_eos: false` 会覆盖内置的 `true`。对于可以安全忽略序列结束 token 的模型，保持 `ignore_eos` 未设置（默认值），让 GuideLLM 控制准确的输出长度。
@@ -181,6 +189,7 @@ guidellm run \
     }
   }' \
   --data kind=synthetic_text,prompt_tokens=1000,output_tokens=1000 \
+  --profile kind=sweep \
   --constraint kind=max_duration,seconds=60
 ```
 
@@ -198,7 +207,9 @@ guidellm run \
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"meta-llama/Meta-Llama-3.1-8B-Instruct","api_key":"sk-...","extras":{"body":{"temperature":0.8,"top_p":0.9}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 ## 扩展后端支持

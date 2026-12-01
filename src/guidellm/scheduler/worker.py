@@ -36,6 +36,7 @@ except ImportError:
 
 from guidellm.logger import logger, reinstall_inherited_logger
 from guidellm.scheduler.dag import DAGExecutionState
+from guidellm.scheduler.loop_lag import LoopLagHistograms
 from guidellm.scheduler.schemas import (
     BackendInterface,
     ConversationGraph,
@@ -84,6 +85,11 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         worker.run()
     """
 
+    # Wake event for waiters blocked on the session cap. Each worker owns its
+    # own event; it is never awaited until the worker's event loop runs, so it
+    # is safe to create before the process is forked or spawned.
+    _turns_changed: asyncio.Event
+
     def __init__(
         self,
         worker_index: int,
@@ -103,6 +109,8 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         stdout_conn: Connection | None,
         stderr_conn: Connection | None,
         parent_logger: Logger | None,
+        loop_lag: LoopLagHistograms | None = None,
+        session_limit: int | None = None,
     ):
         """
         Initialize worker process instance.
@@ -112,6 +120,8 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         :param backend: Backend interface for processing requests
         :param strategy: Scheduling strategy for determining request timing
         :param async_limit: Maximum concurrent requests this worker can process
+        :param session_limit: Maximum active conversation sessions this worker can
+            hold, or None for no session cap
         :param fut_scheduling_time_limit: Maximum time in seconds to schedule requests
             into the future
         :param startup_barrier: Synchronization barrier for coordinated startup
@@ -122,12 +132,15 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         :param stdout_conn: Write-end pipe connection for stdout redirect
         :param stderr_conn: Write-end pipe connection for stderr redirect
         :param parent_logger: Logger instance inherited from the parent process
+        :param loop_lag: Shared histograms to record this worker's event-loop lag
+            in while it processes requests, or None to skip recording
         """
         self.worker_index = worker_index
         self.messaging = messaging
         self.backend = backend
         self.strategy = strategy
         self.async_limit = async_limit
+        self.session_limit = session_limit
         self.fut_scheduling_time_limit = fut_scheduling_time_limit
         self.startup_barrier = startup_barrier
         self.requests_generated_event = requests_generated_event
@@ -139,12 +152,18 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         self.stdout_conn = stdout_conn
         self.stderr_conn = stderr_conn
         self.parent_logger = parent_logger
+        self.loop_lag = loop_lag
 
         # Internal states
         self.startup_completed = False
         self.backend_started = False
         self.messaging_started = False
         self.turns_queue: list[DAGExecutionState[RequestT, ResponseT]] = []
+        # Sessions being pulled from IPC but not yet appended to turns_queue;
+        # reserved across the await so concurrent getters cannot overshoot
+        # session_limit.
+        self._sessions_pending = 0
+        self._turns_changed = asyncio.Event()
 
     def run(self):
         """
@@ -257,12 +276,17 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         Coordinates startup synchronization, processes requests until constraints are
         reached, then cancels pending requests until shutdown or error occurs.
         """
+        loop_lag_task: asyncio.Task | None = None
         try:
             # 1. Start up synchronization (backend, messaging, and other processes)
             # 2. Messaging startup, receive requests until requests_generated event
             await self._processing_startup()
 
             # 3. Run process requests loop until constraint_reached event
+            if self.loop_lag is not None:
+                loop_lag_task = asyncio.create_task(
+                    self.loop_lag.monitor(self.worker_index)
+                )
             processing_task = asyncio.create_task(self._process_requests_loop())
             await wait_for_sync_event(
                 self.constraint_reached_event,
@@ -273,10 +297,14 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
             # before the sweep below, so a node is never reported twice.
             with contextlib.suppress(asyncio.CancelledError):
                 await processing_task
+            if loop_lag_task is not None:
+                loop_lag_task.cancel()
 
             # 4. Cancel pending requests until proc canceled (manual, shutdown, error)
             await self._cancel_requests_loop()
         finally:
+            if loop_lag_task is not None:
+                loop_lag_task.cancel()
             # 5. On cancel, shut down event, error event, or internal error:
             #    attempt to shut down this worker cleanly (stop backend and messaging)
             await self._processing_shutdown()
@@ -392,8 +420,10 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
 
         Preference order:
         1. A schedulable node from an in-flight graph (claim it).
-        2. Wait until a think-time gate expires or a new graph arrives.
-        3. Block on IPC for a new graph when nothing is delayed.
+        2. At the session cap, wait until a think-time gate expires or a
+           session finishes; do not pull new graphs from IPC.
+        3. Otherwise wait until a think-time gate expires or a new graph
+           arrives, or block on IPC for a new graph when nothing is delayed.
         """
         while True:
             now = time.time()
@@ -408,19 +438,48 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
                     if earliest is None or nxt[1] < earliest:
                         earliest = nxt[1]
 
-            if earliest is not None:
-                timeout = max(0.0, earliest - time.time())
-                try:
-                    graph: ConversationGraph[RequestT] = await self.messaging.get(
-                        timeout=timeout
-                    )
-                except TimeoutError:
-                    continue
-            else:
-                graph = await self.messaging.get()
+            if self._at_session_cap():
+                # Sessions hold their user slots across think time. Wait for
+                # the earliest gate or for a session to finish; the scan runs
+                # again after either. No await happens between the scan above
+                # and the clear below, so a set-then-clear race cannot occur.
+                turns_changed = self._turns_changed
+                turns_changed.clear()
+                if earliest is not None:
+                    timeout = max(0.0, earliest - time.time())
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(turns_changed.wait(), timeout)
+                else:
+                    await turns_changed.wait()
+                continue
 
-            state = DAGExecutionState(graph)
-            self.turns_queue.append(state)
+            # Reserve a session slot before awaiting IPC so concurrent getters
+            # cannot all pass the cap check, then release it once the graph is
+            # queued or the pull times out.
+            self._sessions_pending += 1
+            try:
+                if earliest is not None:
+                    pull_timeout = max(0.0, earliest - time.time())
+                    try:
+                        graph: ConversationGraph[RequestT] = await self.messaging.get(
+                            timeout=pull_timeout
+                        )
+                    except TimeoutError:
+                        continue
+                else:
+                    graph = await self.messaging.get()
+                state = DAGExecutionState(graph)
+                self.turns_queue.append(state)
+            finally:
+                self._sessions_pending -= 1
+                self._turns_changed.set()
+
+    def _at_session_cap(self) -> bool:
+        """Whether the worker already holds its maximum active sessions."""
+        return (
+            self.session_limit is not None
+            and len(self.turns_queue) + self._sessions_pending >= self.session_limit
+        )
 
     async def _process_next_graph_node(self, target_start: float) -> None:
         """Process a single graph node from queue to completion."""
@@ -530,6 +589,9 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         state.mark_completed(node_id, request, response)
         if state.is_complete:
             self.turns_queue.remove(state)
+        # Children may have become ready (or a session slot may have freed);
+        # wake waiters blocked on the session cap.
+        self._turns_changed.set()
 
     def _handle_node_error(
         self,
@@ -582,6 +644,8 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
                 self._send_update("cancelled", None, rem_node.request, rem_info)
         if state in self.turns_queue:
             self.turns_queue.remove(state)
+            # A session slot freed; wake waiters blocked on the session cap.
+            self._turns_changed.set()
 
     async def _schedule_request(
         self, request: RequestT, request_info: RequestInfo, target_start: float

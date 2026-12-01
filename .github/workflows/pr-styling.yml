@@ -54,3 +54,31 @@ jobs:
 
           gh pr edit "$PR_NUMBER" --body-file "$NEW_BODY_FILE"
           rm -f "$NEW_BODY_FILE"
+
+  certification-check:
+    # Skip Mergify queues, as above
+    if: >-
+      ${{ !(github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name &&
+            startsWith(github.head_ref, 'mergify/merge-queue/')) }}
+    runs-on: ubuntu-slim
+    # Checkout needs a read token; the PR body still comes from the event payload.
+    permissions:
+      contents: read
+    steps:
+      # pull_request_target runs the base branch's workflow and the default
+      # checkout ref is that trusted base commit. Never check out the PR head.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Bot-authored PRs (e.g. Dependabot) never use the template. Skip the
+      # step, not the job, so the job still reports success for check-success.
+      - name: Verify certification and AI disclosure
+        if: ${{ github.event.pull_request.user.type != 'Bot' }}
+        shell: bash
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # PR_BODY is untrusted: keep it in a variable and pass it on stdin.
+          printf '%s' "${PR_BODY:-}" | python3 scripts/check_pr_description.py

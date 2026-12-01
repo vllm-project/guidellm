@@ -26,6 +26,7 @@ vllm serve BAAI/bge-small-en-v1.5 --port 8000
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000/v1,model=BAAI/bge-small-en-v1.5,request_format=/v1/embeddings \
   --data kind=synthetic_text,prompt_tokens=128 \
+  --profile kind=concurrent,streams=4 \
   --constraint kind=max_requests,count=100
 ```
 
@@ -42,6 +43,6 @@ guidellm run \
 
 ## 另请参阅
 
-- [基准测试配置（英文）](../../getting-started/benchmark.md#benchmark-profiles-profile)：详细介绍各种配置类型
-- [数据集指南（英文）](../../guides/datasets.md)：创建和使用自定义数据集
-- [指标指南（英文）](../../guides/metrics.md)：了解性能指标
+- [基准测试配置](../getting-started/benchmark.md#benchmark-profiles-profile)：详细介绍各种配置类型
+- [数据集指南](datasets.md)：创建和使用自定义数据集
+- [指标指南](metrics.md)：了解性能指标
