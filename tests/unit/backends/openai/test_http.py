@@ -1873,4 +1873,3 @@ class TestOpenAIHTTPBackendArgsApiKeyFile:
             )
         finally:
             await backend.process_shutdown()
-
