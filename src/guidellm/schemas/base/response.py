@@ -8,7 +8,9 @@ implementations.
 """
 
 from __future__ import annotations
+
 from typing import Any
+
 from pydantic import Field
 
 from guidellm.schemas.base.base import StandardBaseModel

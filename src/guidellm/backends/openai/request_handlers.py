@@ -1401,6 +1401,7 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
             ),
         )
 
+
 @OpenAIRequestHandlerFactory.register("/v1/chat/completions")
 class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
     """

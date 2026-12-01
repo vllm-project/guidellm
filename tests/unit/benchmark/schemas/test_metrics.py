@@ -449,10 +449,10 @@ def test_compile_skips_missing_token_and_ttft_values_but_preserves_zero():
     )
 
     for distribution in (
-            metrics.prompt_token_count,
-            metrics.output_token_count,
-            metrics.total_token_count,
-            metrics.time_to_first_token_ms,
+        metrics.prompt_token_count,
+        metrics.output_token_count,
+        metrics.total_token_count,
+        metrics.time_to_first_token_ms,
     ):
         assert distribution.successful.count == 1
         assert distribution.successful.mean == 0.0
