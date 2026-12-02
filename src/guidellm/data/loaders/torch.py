@@ -64,6 +64,7 @@ class DatasetsIterator(TorchIterableDataset[DataT]):
         data_samples: int,
         preprocessors: list[DatasetPreprocessor | DataDependentPreprocessor],
         finalizer: DatasetFinalizer[DataT],
+        regenerate_samples_per_epoch: bool = True,
     ):
         self.datasets = datasets
         self.preprocessors = preprocessors
@@ -74,6 +75,7 @@ class DatasetsIterator(TorchIterableDataset[DataT]):
                 )
         self.finalizer = finalizer
         self.data_samples = data_samples
+        self.regenerate_samples_per_epoch = regenerate_samples_per_epoch
         self.precache: list[Any] | None = (
             list(self.generator(data_samples)) if data_samples else None
         )
@@ -96,7 +98,11 @@ class DatasetsIterator(TorchIterableDataset[DataT]):
 
     def set_epoch(self, epoch: int):
         self.epoch = epoch
-        if self.data_samples and epoch != self.precache_epoch:
+        if (
+            self.data_samples
+            and self.regenerate_samples_per_epoch
+            and epoch != self.precache_epoch
+        ):
             self.precache = list(self.generator(self.data_samples, epoch=epoch))
             self.precache_epoch = epoch
 
@@ -188,6 +194,7 @@ class TorchDataLoader(PyTorchDataLoader[DataT], InfoMixin, DataLoader[DataT]):
             data_samples=config.samples,
             preprocessors=preprocessors,
             finalizer=finalizer,
+            regenerate_samples_per_epoch=config.regenerate_samples_per_epoch,
         )
         self._info: dict[str, Any] = config.model_dump(mode="json")
         self.epoch = 0

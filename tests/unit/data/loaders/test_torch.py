@@ -235,3 +235,23 @@ def test_set_epoch_failure_is_not_swallowed(samples):
 
     with pytest.raises(RuntimeError, match="set_epoch failed at epoch 1"):
         _advance_epoch_and_take(iterator, 1)
+
+
+@pytest.mark.regression
+def test_loader_samples_cap_replays_when_regeneration_disabled():
+    """Opting out of per-epoch regeneration replays the same cached rows.
+
+    ## WRITTEN BY AI ##
+    """
+    loader = TorchDataLoader(
+        config=TorchDataLoaderArgs(
+            samples=3, num_workers=1, regenerate_samples_per_epoch=False
+        ),
+        datasets=[_EpochDataset()],
+        preprocessors=[],
+        finalizer=_text_finalizer,
+    )
+
+    passes = [list(loader) for _ in range(3)]
+
+    assert passes == [["epoch0-row0", "epoch0-row1", "epoch0-row2"]] * 3
