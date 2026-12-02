@@ -87,6 +87,9 @@ guidellm run \
 - `"mono"`：是否将音频转换为单声道（默认值：True）。
 - `"file_name"`：可选的文件名，会包含在请求元数据中（对依赖文件扩展名的端点很有用）。默认使用可用的源文件名，否则使用 `"audio.<format>"`。
 
+> [!WARNING]\
+> 一旦指定 `--data-preprocessor`，除列映射器外，其余默认预处理器都会被替换。请显式指定本次运行所需的所有其他预处理器，例如 `--data-preprocessor kind=encode_media,audio_kwargs.audio_format=wav`。
+
 将音频编码为 16 kHz WAV：
 
 ```bash
@@ -124,7 +127,7 @@ GuideLLM 会捕获整个请求生命周期的全面指标，并将其存储在 `
 ### 输出文件
 
 - **`benchmarks.json`**：完整的分层统计对象，包含调度器耗时、请求分布，以及文本和音频的详细指标摘要。
-- **`benchmarks.csv`**：逐请求导出 `GenerativeRequestStats`，适用于分析单个请求的性能、延迟以及具体输入/输出配置。
+- **`benchmarks.csv`**：每次基准测试导出一行，包含汇总指标和分布统计，便于比较测试策略和共享结果。
 - **`benchmarks.html`**：汇总性能数据的可视化报告。
 
 ### 采集的指标

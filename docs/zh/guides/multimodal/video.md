@@ -106,6 +106,9 @@ guidellm run \
   - `"base64"`（默认值）：下载视频（如果来源是 URL）或读取视频，然后将其编码为 Base64 字符串。
   - `"url"`：在请求中直接发送视频 URL。推理服务器必须能够访问该视频 URL。
 
+> [!WARNING]\
+> 一旦指定 `--data-preprocessor`，除列映射器外，其余默认预处理器都会被替换。请显式指定本次运行所需的所有其他预处理器，例如 `--data-preprocessor kind=encode_media,video_kwargs.encode_type=url`。
+
 直接发送视频 URL：
 
 ```bash
@@ -141,7 +144,7 @@ GuideLLM 会捕获整个请求生命周期的全面指标，并将其存储在 `
 ### 输出文件
 
 - **`benchmarks.json`**：完整的分层统计对象，包含调度器耗时、请求分布，以及文本和视频的详细指标摘要。
-- **`benchmarks.csv`**：逐请求导出 `GenerativeRequestStats`，适用于分析单个请求的性能、延迟以及具体输入/输出配置。
+- **`benchmarks.csv`**：每次基准测试导出一行，包含汇总指标和分布统计，便于比较测试策略和共享结果。
 - **`benchmarks.html`**：汇总性能数据的可视化报告。
 
 ### 采集的指标
