@@ -27,7 +27,7 @@ from tests.unit.testing_utils import wait_until
 def _patch_pcm16_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Avoid torchcodec decode in unit tests; handler chunks audio in format()."""
     monkeypatch.setattr(
-        "guidellm.backends.openai.request_handlers.pcm16_append_b64_chunks",
+        "guidellm.backends.openai.request_handlers.realtime.pcm16_append_b64_chunks",
         lambda *a, **k: ["YWFhYQ=="],
     )
 
