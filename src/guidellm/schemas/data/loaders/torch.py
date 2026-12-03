@@ -34,6 +34,14 @@ class TorchDataLoaderArgs(DataLoaderArgs):
             "Increasing this generates more data ahead of demand."
         ),
     )
+    regenerate_samples_per_epoch: bool = Field(
+        default=True,
+        description=(
+            "Regenerate cached samples when the epoch advances (e.g., across "
+            "sub-benchmarks in a sweep) when samples > 0. Set to False to "
+            "replay the same cached samples on every epoch."
+        ),
+    )
 
     @field_validator("num_workers", mode="after")
     @classmethod
