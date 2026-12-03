@@ -189,6 +189,11 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
             dataset = hf_load_dataset(
                 hf_dataset_name, config, split=hf_split, revision=revision
             )
+            if not isinstance(dataset, Dataset):
+                raise DataNotSupportedError(
+                    f"Expected a single-split Dataset for SPEED-Bench config "
+                    f"{config!r}, got {type(dataset).__name__}."
+                )
             cls._reject_untrusted_sources(dataset)
             dataset = prepare._resolve_external_data(dataset, config)  # noqa: SLF001
             dataset = dataset.map(
@@ -277,8 +282,8 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
             )
 
     @classmethod
-    def _reject_untrusted_sources(cls, dataset: Any) -> None:
-        column_names = getattr(dataset, "column_names", None) or []
+    def _reject_untrusted_sources(cls, dataset: Dataset) -> None:
+        column_names = dataset.column_names
         if "source" not in column_names:
             return
         offenders: set[str] = set()

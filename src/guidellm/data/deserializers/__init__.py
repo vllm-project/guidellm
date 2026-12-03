@@ -6,7 +6,6 @@ from .deserializer import (
     DatasetDeserializer,
     DatasetDeserializerFactory,
 )
-from .speed_bench import SpeedBenchDatasetDeserializer
 from .file import (
     ArrowFileDatasetDeserializer,
     CSVFileDatasetDeserializer,
@@ -23,6 +22,7 @@ from .memory import (
     InMemoryDictListDatasetDeserializer,
     InMemoryItemListDatasetDeserializer,
 )
+from .speed_bench import SpeedBenchDatasetDeserializer
 from .synthetic import (
     SyntheticTextDataset,
     SyntheticTextDatasetDeserializer,
@@ -70,11 +70,11 @@ __all__ = [
     "MooncakeTraceFormat",
     "OTELTraceFormat",
     "ParquetFileDatasetDeserializer",
+    "SpeedBenchDatasetDeserializer",
     "SyntheticImageDataset",
     "SyntheticImageDatasetDeserializer",
     "SyntheticTextDataset",
     "SyntheticTextDatasetDeserializer",
-    "SpeedBenchDatasetDeserializer",
     "SyntheticVideoDataset",
     "SyntheticVideoDatasetDeserializer",
     "TarFileDatasetDeserializer",

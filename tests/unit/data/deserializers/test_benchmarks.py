@@ -119,3 +119,47 @@ def test_missing_prompt_column_raises(monkeypatch, deserializer):
     _patch_load(monkeypatch, Dataset.from_dict({"unexpected": ["x"]}))
     with pytest.raises(DataNotSupportedError):
         deserializer(BenchmarkDataArgs(kind="gsm8k"), None, random_seed=0)
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    ("kind", "prompt_column", "make_rows"),
+    [
+        ("gsm8k", "question", lambda prompts: prompts),
+        ("math500", "problem", lambda prompts: prompts),
+        ("humaneval", "prompt", lambda prompts: prompts),
+        ("mbpp", "text", lambda prompts: prompts),
+        # MT-Bench rows carry a list of turn strings per row, not a flat string;
+        # the multi-turn path iterates each row's value, so each row is a
+        # single-turn list to avoid character-by-character iteration.
+        ("mt_bench", "prompt", lambda prompts: [[p] for p in prompts]),
+    ],
+)
+@pytest.mark.parametrize("samples", [1, 10, 50, 100])
+def test_benchmark_sample_limits(
+    monkeypatch, deserializer, kind, prompt_column, make_rows, samples
+):
+    """Verify sample limits across named benchmark datasets.
+
+    ## WRITTEN BY AI ##
+    """
+    prompts = [f"Prompt {i}" for i in range(150)]
+
+    _patch_load(
+        monkeypatch,
+        Dataset.from_dict({prompt_column: make_rows(prompts)}),
+    )
+
+    result = deserializer(
+        BenchmarkDataArgs(
+            kind=kind,
+            samples=samples,
+            multi_turn=False,
+        ),
+        None,
+        random_seed=0,
+    )
+
+    assert len(result) == samples
+    assert result.column_names == ["prompt"]
+    assert result["prompt"] == prompts[:samples]
