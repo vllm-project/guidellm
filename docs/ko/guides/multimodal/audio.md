@@ -24,7 +24,7 @@ vllm serve fixie-ai/ultravox-v0_5-llama-3_2-1b
 pip install guidellm[audio,recommended]
 ```
 
-마지막으로, 지원되는 형식의 오디오 파일이 포함된 벤치마크용 데이터셋을 준비하세요. GuideLLM은 Hugging Face 데이터셋, 로컬 파일, URL 등에서 오디오 데이터를 불러올 수 있습니다. 아래 예제에서는 `openslr/librispeech_asr` 데이터셋을 사용합니다.
+마지막으로, 지원되는 형식의 오디오 파일이 포함된 벤치마크용 데이터셋을 준비하세요. GuideLLM은 Hugging Face 데이터셋, 로컬 파일, URL 등에서 오디오 데이터를 불러올 수 있습니다. 아래 예제에서는 `openslr/librispeech_asr` 데이터셋을 사용합니다. 음성 번역을 벤치마킹할 때는 지정한 입력 언어에 맞는 데이터셋을 준비하세요.
 
 ## 처리 옵션
 
@@ -194,7 +194,10 @@ guidellm run \
 
 ### 2. 음성 번역
 
-이 벤치마크에서는 Whisper와 같은 음성 번역 모델이 한 언어의 음성을 다른 언어의 텍스트로 변환하는 작업을 평가합니다. 위의 vLLM 명령어로 Whisper를 실행하거나 음성 번역 엔드포인트를 지원하는 유사한 모델을 사용하세요. 이 예제에서는 LibriSpeech 데이터셋의 오디오만 사용하지만, 오디오 채팅 예제처럼 필요에 따라 프롬프트를 함께 전달할 수도 있습니다.
+이 예제에서는 Whisper로 프랑스어 음성을 영어 텍스트로 번역할 때의 성능을 측정합니다. 위의 vLLM 명령어로 Whisper를 실행하거나 음성 번역 엔드포인트를 지원하는 모델을 사용하세요. 여기서는 오디오만 입력하지만, 오디오 채팅 예제처럼 프롬프트를 함께 전달할 수도 있습니다.
+
+> [!NOTE]\
+> 아래 명령어에 지정된 LibriSpeech는 영어 음성 데이터셋입니다. 프랑스어 입력 설정(`"language": "fr"`)에 맞춰 실행하려면 `--data`에 프랑스어 음성 데이터셋을 지정하세요. [Google FLEURS](https://huggingface.co/datasets/google/fleurs)의 프랑스어 테스트 분할을 사용하려면 해당 옵션을 `--data '{"kind":"huggingface","source":"google/fleurs","load_kwargs":{"name":"fr_fr","split":"test"}}'`로 바꾸세요.
 
 **명령어:**
 
@@ -209,13 +212,13 @@ guidellm run \
 
 **주요 파라미터:**
 
-- `--backend`: 서버 URL과 번역 엔드포인트를 지정하고 `extras.body`로 목표 언어 설정
+- `--backend`: 서버 URL과 번역 엔드포인트를 지정하고 `extras.body.language`로 입력 음성의 언어를 설정합니다. `fr`은 프랑스어를 뜻합니다.
 - `--profile kind=synchronous`: 순차 실행 모드
 - `--constraint kind=max_requests,count=20`: 테스트의 요청 수를 20개로 제한
-- `--data`: Hugging Face 데이터셋을 지정하고 `load_kwargs`로 "clean" 설정과 "test" 분할을 선택합니다. 지원되는 전체 옵션은 [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset)을 참고하세요.
+- `--data`: 벤치마크에 사용할 음성 데이터셋을 지정하고 `load_kwargs`로 설정과 분할을 선택합니다. 지원되는 전체 옵션은 [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset)을 참고하세요.
 - `--data-column-mapper`: 오디오 처리에 사용할 열 지정
 
-이 명령어는 LibriSpeech 데이터셋의 오디오를 사용하여 대상 서버의 audio/translations 엔드포인트에 프랑스어 번역을 요청합니다. 다음과 비슷한 벤치마크 결과가 출력됩니다:
+프랑스어 음성 데이터셋으로 실행하면 대상 서버의 `/v1/audio/translations` 엔드포인트에서 영어 번역을 반환합니다. 벤치마크 결과는 다음과 같은 형식으로 출력됩니다.
 
 ```bash
 ✔ OpenAIHTTPBackend backend validated with model openai/whisper-small
