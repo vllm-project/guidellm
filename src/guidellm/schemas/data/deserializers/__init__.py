@@ -9,14 +9,14 @@ from guidellm.schemas.data.deserializers.benchmarks import (
 )
 from guidellm.schemas.data.deserializers.file import DBFileDataArgs, FileDataArgs
 from guidellm.schemas.data.deserializers.huggingface import HuggingFaceDataArgs
-from guidellm.schemas.data.deserializers.speed_bench import (
-    SPEED_BENCH_CONFIGS,
-    SpeedBenchDataArgs,
-)
 from guidellm.schemas.data.deserializers.memory import (
     InMemoryDictDataArgs,
     InMemoryDictListDataArgs,
     InMemoryItemListDataArgs,
+)
+from guidellm.schemas.data.deserializers.speed_bench import (
+    SPEED_BENCH_CONFIGS,
+    SpeedBenchDataArgs,
 )
 from guidellm.schemas.data.deserializers.synthetic import (
     DEFAULT_SYNTHETIC_TOOLS,
@@ -50,14 +50,13 @@ __all__ = [
     "DBFileDataArgs",
     "FileDataArgs",
     "HuggingFaceDataArgs",
-    "SpeedBenchDataArgs",
-    "resolve_benchmark_name",
     "InMemoryDictDataArgs",
     "InMemoryDictListDataArgs",
     "InMemoryItemListDataArgs",
     "MinimalTraceFormatArgs",
     "MooncakeTraceFormatArgs",
     "OTELTraceFormatArgs",
+    "SpeedBenchDataArgs",
     "SyntheticImageDataArgs",
     "SyntheticTextDataArgs",
     "SyntheticTextPrefixBucketConfig",
@@ -67,4 +66,5 @@ __all__ = [
     "WEKATraceFormatArgs",
     "_require_mean_if_distribution_knobs",
     "parse_aspect_ratio",
+    "resolve_benchmark_name",
 ]
