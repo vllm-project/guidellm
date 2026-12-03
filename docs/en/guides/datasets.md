@@ -23,6 +23,8 @@ The following arguments configure datasets and their processing:
   - `db_file` — loads rows from a database using `load_kwargs.sql`. Required field: `uri`, using a SQLAlchemy-style URI. GuideLLM currently supports only SQLite URIs, such as `sqlite:///prompts.db`.
   - `in_memory_dict`, `in_memory_dict_list`, `in_memory_item_list` — pass data directly as Python objects through the `data` field, typically from the API or a scenario file rather than the CLI. Use a dictionary of columns, a list of dictionaries, or a list of primitive values.
   - `trace_synthetic`, `mooncake`, `weka`, `otel` — replay traces with `--profile kind=replay`. Required field: nested `source` pointing at another dataset kind, for example `source.kind=json_file,source.path=trace.jsonl` or `source.kind=huggingface,source.source=org/dataset`. Optional: `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`, `time_scale`, `copies`, and other format-specific options. See [Trace File Formats](./trace_replay.md).
+  - `gsm8k`, `math500`, `humaneval`, `mbpp`, `mt_bench` — named benchmark prompt datasets with built-in HuggingFace source, subset, split, and prompt-column presets, so `--data kind=gsm8k` is sufficient. Optional: `samples`, `split`, `subset`, `multi_turn`. See [Named Benchmark Datasets](#named-benchmark-datasets).
+  - `speed_bench` — NVIDIA SPEED-Bench prompts, resolved from their source datasets (with local caching) or read from a pre-resolved JSONL via `source`. Optional: `config`, `category`, `samples`, `multi_turn`. See [SPEED-Bench](#speed-bench).
 
 For the `*_file` dataset kinds that take a local `path`, the path identifies one exact file. Glob characters in file or directory names are treated literally.
 
@@ -182,6 +184,109 @@ Pass HuggingFace `load_dataset` options through `load_kwargs`:
 - Hugging Face datasets can be specified by ID, a local directory, or a path to a local Python file.
 - A supported Hugging Face datasets format is defined as one that can be loaded using the `datasets` library with the `load_dataset` function and therefore it is representable as a `Dataset`, `DatasetDict`, `IterableDataset`, or `IterableDatasetDict`. More information on the supported data types and additional args for the underlying use of `load_dataset` can be found in the [Hugging Face datasets documentation](https://huggingface.co/docs/datasets/en/loading#hugging-face-hub).
 - The tokenizer defaults to the model reported by the backend. Override it with `--tokenizer kind=huggingface_auto,model=<id-or-path>` when the backend's model name is not a Hugging Face id or local tokenizer path, or when token counts should come from a different tokenizer.
+
+### Named Benchmark Datasets
+
+Named benchmark datasets are curated presets over public HuggingFace datasets commonly used for accuracy and performance evaluation. Instead of spelling out the `source`, `subset`, `split`, and prompt column for each one, you select it by `kind` and GuideLLM supplies those details and normalizes rows to the standard `prompt` (or `conversation_turns`) column. This means `--data kind=gsm8k` is enough to start.
+
+#### Example Commands
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=concurrent,streams=10 \
+  --constraint kind=max_requests,count=1000 \
+  --data kind=gsm8k
+```
+
+Limit the number of prompts and override the split with a JSON config string:
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=concurrent,streams=10 \
+  --constraint kind=max_requests,count=1000 \
+  --data '{"kind":"mbpp","samples":100,"split":"test"}'
+```
+
+#### Available Benchmarks
+
+Each benchmark has a canonical `kind` plus optional aliases. The source, subset, split, and prompt column are built in.
+
+| `kind`      | Aliases               | HuggingFace source               | Subset | Split   | Prompt column | Multi-turn | License                             |
+| ----------- | --------------------- | -------------------------------- | ------ | ------- | ------------- | ---------- | ----------------------------------- |
+| `gsm8k`     | —                     | `openai/gsm8k`                   | `main` | `test`  | `question`    | no         | MIT                                 |
+| `math500`   | `math_500`            | `HuggingFaceH4/MATH-500`         | —      | `test`  | `problem`     | no         | MIT (inherited from Hendrycks MATH) |
+| `humaneval` | `human_eval`          | `openai/openai_humaneval`        | —      | `test`  | `prompt`      | no         | MIT                                 |
+| `mbpp`      | —                     | `google-research-datasets/mbpp`  | `full` | `test`  | `text`        | no         | CC-BY-4.0                           |
+| `mt_bench`  | `mtbench`, `mt-bench` | `HuggingFaceH4/mt_bench_prompts` | —      | `train` | `prompt`      | yes        | Apache-2.0                          |
+
+#### Configuration Options
+
+- `kind`: Benchmark to load (canonical name or alias from the table above). Default: `gsm8k`.
+- `samples`: Maximum number of rows to read. Default: `-1` (read the whole split).
+- `split`: Override the preset split (defaults to the benchmark's standard evaluation split).
+- `subset`: Override the preset HuggingFace config/subset name.
+- `multi_turn`: Override whether a multi-turn benchmark emits all turns. Only affects benchmarks whose rows carry multiple turns (MT-Bench). Set `multi_turn=false` to use only the first user turn of each row.
+
+#### Notes
+
+- MT-Bench is multi-turn by default: its rows are emitted as `conversation_turns` where each turn depends on the previous one (the sequential chat protocol). Use `--profile` and the backend's multi-turn support accordingly, or set `multi_turn=false` to benchmark only the first turn of each conversation. See [Multi-Turn Benchmarking](./multiturn.md).
+- The datasets are loaded through the HuggingFace `datasets` library, so the usual authentication and caching apply. For gated datasets, authenticate with `huggingface-cli login` and accept the dataset's terms on its HuggingFace page.
+- License notes describe the upstream dataset's terms and are surfaced for convenience only; confirm the current license on each dataset's HuggingFace page before use.
+
+### SPEED-Bench
+
+[SPEED-Bench](https://huggingface.co/datasets/nvidia/SPEED-Bench) (`nvidia/SPEED-Bench`) publishes placeholder rows for prompts whose source datasets do not permit redistribution. The `speed_bench` deserializer resolves those placeholders by running the vendored upstream prepare script against the original source datasets, caches the resolved config locally, and then serves categories as views over it. Alternatively, supply a pre-resolved JSONL through `source` to skip resolution entirely.
+
+#### Example Commands
+
+Resolve and benchmark the `qualitative` config:
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=concurrent,streams=10 \
+  --constraint kind=max_requests,count=1000 \
+  --data kind=speed_bench,config=qualitative
+```
+
+Run a single category of a throughput config, capped at 200 prompts:
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=concurrent,streams=10 \
+  --constraint kind=max_requests,count=1000 \
+  --data '{"kind":"speed_bench","config":"throughput_8k","category":"high_entropy","samples":200}'
+```
+
+Read from a pre-resolved JSONL (resolution skipped):
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=concurrent,streams=10 \
+  --constraint kind=max_requests,count=1000 \
+  --data kind=speed_bench,source=path/to/resolved_speed_bench.jsonl
+```
+
+#### Configuration Options
+
+- `config`: SPEED-Bench config to resolve. One of `qualitative`, `throughput_1k`, `throughput_2k`, `throughput_8k`, `throughput_16k`, `throughput_32k`, `throughput_100k`. Default: `qualitative`. (Aliases: `subset`, `hf_subset`.)
+- `category`: Load only rows whose `category` matches, enabling per-category runs. The `qualitative` config carries semantic-domain categories (`coding`, `humanities`, `math`, `multilingual`, `qa`, `rag`, `reasoning`, `roleplay`, `stem`, `summarization`, `writing`); every `throughput_*` config carries the three entropy tiers (`low_entropy`, `mixed`, `high_entropy`). Default: unset (all categories).
+- `source`: Optional path to a pre-resolved SPEED-Bench JSONL file (rows with a `messages` array). When set, resolution is skipped and the file is read directly. (Aliases: `src`, `from`, `path`, `file`.)
+- `samples`: Maximum number of matching rows to read. Default: `-1` (all matching rows).
+- `multi_turn`: When `true` (default), all turns in a row are emitted as a multi-turn conversation; when `false`, only the first user turn is used.
+- `hf_dataset_name`: HuggingFace dataset identifier for the SPEED-Bench manifest. Default: `nvidia/SPEED-Bench`.
+- `hf_split`: SPEED-Bench manifest split. Default: `test`.
+- `revision`: Override the pinned SPEED-Bench manifest revision. Leave unset to use the pinned, reproducible default.
+
+#### Notes
+
+- Resolution runs the vendored upstream prepare script and downloads the original source datasets, so the first run of a config can be slow and network-bound; the resolved result is cached locally and reused on subsequent runs.
+- Placeholder rows (those whose prompts were not resolved) are rejected, including when reading a pre-resolved `source` file, so benchmarks never run against placeholder content.
+- To sweep every category of a config in one pass, see the helper script `contrib/speed_bench_per_category.py`.
 
 ### File-Based Datasets
 
