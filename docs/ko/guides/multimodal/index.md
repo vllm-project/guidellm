@@ -1,6 +1,6 @@
 ---
 weight: 10
-source_sha256: !!str "7a4a3bfe208797eeac8b5faa6e02984358945ee0cf244715320d956f8f31536c"
+source_sha256: !!str "50d59f77afa69e1b01c6763c20811557d3562270ef797342e03923a5f4311a40"
 ---
 
 # 멀티모달 벤치마킹 {#multimodal-benchmarking}

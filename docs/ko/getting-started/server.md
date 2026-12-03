@@ -1,6 +1,6 @@
 ---
 weight: -8
-source_sha256: !!str "3b3882d78be2d04f59c7395d7bddaab14ca5a6aa0a76e84cbdc0b0662a1c810a"
+source_sha256: !!str "71c611b59d1fe035068847e4ee3b43e3fd79bf30f12a938ec0cb6bb443b1e23f"
 ---
 
 # 서버 실행
@@ -31,7 +31,7 @@ vllm serve "neuralmagic/Meta-Llama-3.1-8B-Instruct-quantized.w4a16"
 
 ## **다른 서버**
 
-GuideLLM은 TGI, SGLang 등 모든 OpenAI 호환 서버를 지원합니다. 지원되는 모든 백엔드에 대한 자세한 내용은 [백엔드 문서](../guides/backends.md)를 참고하세요.
+GuideLLM은 TGI, SGLang 등 OpenAI 호환 서버를 지원합니다. 지원하는 백엔드의 세부 사항은 [백엔드 문서](../guides/backends.md)를 참고하세요.
 
 ## **서버 동작 확인**
 

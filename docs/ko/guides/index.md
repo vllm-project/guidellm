@@ -1,6 +1,6 @@
 ---
 weight: -5
-source_sha256: !!str "5b8fd781d6bce9a93c0ee7be3c8e94f6fddf968d02beee085ad99e1665d9b944"
+source_sha256: !!str "d23cabdabf217aae7ec49a4ea429000b517dcdd372e28d7fee0c077a3a9deced"
 ---
 
 # 가이드
@@ -117,12 +117,12 @@ GuideLLM 가이드 섹션에 오신 것을 환영합니다! 이 섹션에서는 
 
   [:octicons-arrow-right-24: 문제 해결 가이드](troubleshooting.md)
 
-- :material-update:{ .lg .middle } v0.7.2 마이그레이션 가이드
+- :material-update:{ .lg .middle } v0.7.0 마이그레이션 가이드
 
   ______________________________________________________________________
 
-  GuideLLM CLI 명령어를 v0.6.0에서 v0.7.2로 마이그레이션하는 방법을 설명합니다.
+  GuideLLM CLI 명령을 v0.6.0에서 v0.7.0으로 이전하는 방법을 설명합니다.
 
-  [:octicons-arrow-right-24: v0.7.2 마이그레이션 가이드](v0.7.0_migration_guide.md)
+  [:octicons-arrow-right-24: v0.7.0 마이그레이션 가이드](v0.7.0_migration_guide.md)
 
 </div>

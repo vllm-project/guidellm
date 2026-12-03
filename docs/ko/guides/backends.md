@@ -1,6 +1,6 @@
 ---
 weight: -3
-source_sha256: !!str "c9aec42abdccd6a24fb8022ca60b70d56a2286f3d4b914931642a0962eb07ed6"
+source_sha256: !!str "16476896a2e5a7d1b0ed389f687393213d3e0a1e4f8195b8cd255e706527dc9c"
 ---
 
 # 백엔드
@@ -83,7 +83,7 @@ gpt-oss-20b 모델로 llama.cpp 서버를 시작하려면 다음 명령어를 �
 llama-server -hf ggml-org/gpt-oss-20b-GGUF --alias gpt-oss-20b --ctx-size 0 --jinja -ub 2048 -b 2048
 ```
 
-모델 이름에 `gpt-oss-20b`라는 별칭을 지정하는 이유는 GuideLLM이 이 이름으로 JSON 형식의 모델 메타데이터를 가져오며, GGUF 모델 저장소에는 이러한 메타데이터가 포함되어 있지 않기 때문입니다. 간단한 해결 방법은 safetensors 저장소에서 메타데이터 파일을 다운로드하고, 별칭과 같은 이름의 로컬 디렉터리에 저장하는 것입니다:
+이 예제에서 모델 이름에 `gpt-oss-20b`라는 별칭을 지정하는 이유는 GuideLLM이 해당 이름으로 토크나이저를 로드하는데 GGUF 모델 저장소에는 대개 토크나이저 파일이 없기 때문입니다. safetensors 저장소에서 토크나이저 관련 파일을 내려받아 별칭과 같은 이름의 로컬 디렉터리에 두면 됩니다.
 
 ```bash
 huggingface-cli download openai/gpt-oss-20b --include "*.json" --local-dir gpt-oss-20b/
@@ -108,7 +108,9 @@ vLLM과 같은 로컬 서버는 인증을 명시적으로 설정하지 않았다
 ```bash
 guidellm run \
   --backend kind=openai_http,target=https://api.openai.com/v1,api_key=sk-...,model=gpt-3.5-turbo \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 또는 JSON을 사용하세요:
@@ -119,6 +121,18 @@ guidellm run \
 
 API 키는 백엔드 서버로 보내는 HTTP 요청의 `Authorization: Bearer {api_key}` 헤더를 설정하는 데 사용됩니다.
 
+파일로 전달할 수도 있습니다.
+
+```bash
+--backend kind=openai_http,target=https://api.openai.com/v1,api_key_file=/secrets/api-key,model=gpt-3.5-turbo
+```
+
+명령줄, 환경 변수 덤프, 시나리오 파일에 키가 남지 않게 하려면 `api_key` 대신 키를 담은 파일의 경로를 `api_key_file`로 지정하세요. 끝의 줄바꿈을 비롯한 앞뒤 공백은 제거됩니다. `api_key`와 `api_key_file`은 동시에 지정할 수 없습니다.
+
+시나리오 파일의 `spec.backend.api_key_file` 또는 `GUIDELLM__SPEC__BACKEND__API_KEY_FILE` 환경 변수로도 같은 값을 설정할 수 있습니다.
+
+`api_key_file`은 `api_key`를 전달하는 또 다른 방법입니다. 백엔드 인자를 처리할 때 파일을 한 번만 읽고, 이후에는 읽어 온 `api_key` 값만 보관합니다. 따라서 `guidellm config`로 작성한 설정과 실행 후 저장한 보고서에는 파일 경로 대신 마스킹된 `api_key`가 기록됩니다. 이를 재사용할 때는 `api_key` 또는 `api_key_file`로 키를 다시 제공해야 합니다.
+
 > [!IMPORTANT]\
 > 보안을 위해 스크립트에 API 키를 하드코딩하지 마세요. `--backend`로 API 키를 전달할 때는 환경 변수나 안전한 자격 증명 관리 도구를 사용하는 것을 고려하세요.
 
@@ -128,12 +142,14 @@ API 키는 백엔드 서버로 보내는 HTTP 요청의 `Authorization: Bearer {
 
 `extras` 필드는 `body` 키를 받으며, 해당 키의 값은 백엔드 서버로 보내는 API 요청 본문에 직접 병합됩니다. 따라서 OpenAI completions 또는 chat completions API나 백엔드의 확장 기능이 지원하는 모든 파라미터를 전달할 수 있습니다.
 
-### 예제: temperature, top_p 및 top_k 설정
+### 예제: 샘플링 파라미터(`temperature`, `top_p`, `top_k`) 설정 {#temperature-top_p-top_k}
 
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"meta-llama/Meta-Llama-3.1-8B-Instruct","extras":{"body":{"temperature":0.6,"top_p":0.95,"top_k":20}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 이렇게 설정하면 서버로 보내는 모든 요청 본문에 `temperature`, `top_p`, `top_k`가 포함됩니다.
@@ -147,7 +163,9 @@ guidellm run \
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"openai/gpt-oss-20b","extras":{"body":{"ignore_eos":false}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 또는 GuideLLM의 간결한 `key=value` 파서를 사용하세요:
@@ -155,14 +173,16 @@ guidellm run \
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000/v1,model=openai/gpt-oss-20b,extras.body.ignore_eos=false \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 `extras.body`의 값은 요청 본문에 병합되고 기본값보다 우선 적용되므로, `ignore_eos: false`는 기본 설정인 `true`를 덮어씁니다. 시퀀스 종료 토큰을 무시해도 문제가 없는 모델에서는 `ignore_eos`를 설정하지 않은 상태(기본값)로 두세요. 그러면 GuideLLM이 출력 길이를 정확히 제어할 수 있습니다.
 
 > [!NOTE] `ignore_eos: true`를 제거하면 모델이 자체적으로 생성을 중단할 수 있으므로, 시퀀스 길이가 원하는 것보다 상당히 짧아질 수 있습니다.
 
-## 구조화된 채팅 콘텐츠 페이로드
+## 구조화된 채팅 콘텐츠 페이로드 {#structured-chat-content-payloads}
 
 일부 채팅 템플릿은 구조화된 각 콘텐츠 객체에 텍스트와 함께 메타데이터를 요구합니다. 이러한 필드는 `extras.content`를 통해 `openai_http` 백엔드 설정으로 전달하세요. GuideLLM은 Chat Completions 및 Responses API 요청용으로 생성하는 모든 텍스트 콘텐츠 객체에 해당 필드를 추가합니다.
 
@@ -181,6 +201,7 @@ guidellm run \
     }
   }' \
   --data kind=synthetic_text,prompt_tokens=1000,output_tokens=1000 \
+  --profile kind=sweep \
   --constraint kind=max_duration,seconds=60
 ```
 
@@ -198,7 +219,9 @@ guidellm run \
 ```bash
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000/v1","model":"meta-llama/Meta-Llama-3.1-8B-Instruct","api_key":"sk-...","extras":{"body":{"temperature":0.8,"top_p":0.9}}}' \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128
+  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60
 ```
 
 ## 백엔드 지원 확장

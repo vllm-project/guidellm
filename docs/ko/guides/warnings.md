@@ -1,5 +1,5 @@
 ---
-source_sha256: !!str "e45f9ddcd4f665ee0310663d99b85bdb39bb44b10de50a168aaa1fe45272cac4"
+source_sha256: !!str "1465cae7637959d8a45abb1db45b3f1e6ab29379f04ed83ff08bb61159cb0687"
 ---
 
 # 경고 {#warnings}
@@ -10,20 +10,26 @@ GuideLLM은 각 벤치마크가 끝난 뒤 특정 지표 또는 두 지표의 �
 
 ## 내장 규칙 {#built-in-rules}
 
-`metrics.warnings`를 생략하면 다음 네 가지 규칙이 적용됩니다:
+`metrics.warnings`를 생략하면 다음 규칙들이 적용됩니다:
 
 - `generation_delay_ttft`:
-  - `generation_delay`의 평균이 `time_to_first_token_ms.total` 평균의 1%를 초과하면 경고합니다.
+  - 평균 `generation_delay`가 평균 `time_to_first_token_ms.total`의 1%를 초과하면 경고합니다.
   - 데이터 생성 지연이 서버의 TTFT에서 차지하는 비율이 커서 벤치마크 실행 속도를 떨어뜨릴 가능성이 있다는 뜻입니다. [요청이 예정 시각보다 늦게 로딩되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
 - `worker_loop_lag_ttft`:
   - `worker_loop_lag`의 95번째 백분위수가 `time_to_first_token_ms.total` 평균의 10%를 초과하면 경고합니다.
   - GuideLLM 작업자의 이벤트 루프가 늦게 실행되어 첫 토큰 생성까지 걸리는 시간이 실제보다 길게 측정될 수 있다는 뜻입니다. GuideLLM에 더 많은 CPU 자원을 할당하거나 `GUIDELLM__MAX_WORKER_PROCESSES`(기본값 10)를 늘리세요. 출력 길이가 고정된 동시 실행에서 모든 스트림이 한꺼번에 첫 토큰을 받는 경우처럼 짧은 순간에 부하가 몰리면, 95번째 백분위수가 높아지지 않더라도 첫 토큰 생성까지 걸리는 시간이 실제보다 길게 측정될 수 있습니다.
-- `root_late`:
-  - `root_dispatch_delay`의 95번째 백분위수가 0.75초를 초과하거나 평균이 0.25초를 초과하면 경고합니다.
-  - 대화의 첫 번째 턴이 스케줄러에서 지정한 시각보다 늦게 도착했다는 뜻입니다. 대개 데이터 로딩 지연 때문에 발생합니다. [요청이 예정 시각보다 늦게 로딩되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
+- `root_late_p95`:
+  - `root_dispatch_delay`의 95번째 백분위수가 0.75초를 초과하면 경고합니다.
+  - 일부 대화의 첫 턴이 스케줄러의 예정 시각보다 늦게 도착했다는 뜻입니다. 데이터가 늦게 준비될 때 자주 발생합니다. [요청이 예정 시각보다 늦게 로드되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
+- `root_late_mean`:
+  - 평균 `root_dispatch_delay`가 0.25초를 초과하면 경고합니다.
+  - 대화의 첫 턴이 스케줄러의 예정 시각보다 평균적으로 늦게 도착했다는 뜻입니다. 데이터가 늦게 준비될 때 자주 발생합니다. [요청이 예정 시각보다 늦게 로드되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
 - `dataset_incomplete`:
-  - Trace 실행 구성에서 `dataset_incomplete`가 true이면 경고합니다.
-  - Trace 데이터셋을 완전히 불러오지 못했다는 뜻입니다. 많은 trace 대화에는 벤치마크 시작 시점에 시작되어야 하는 턴이 있으므로, 데이터를 모두 불러오지 못하면 대화의 도착이 늦어지거나 누락될 수 있습니다. [요청이 예정 시각보다 늦게 로딩되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
+  - 트레이스 실행 구성에서 `dataset_incomplete`가 true이면 경고합니다.
+  - 트레이스 데이터셋을 완전히 불러오지 못했다는 뜻입니다. 많은 트레이스 대화에는 벤치마크 시작 시점에 시작되어야 하는 턴이 있으므로, 데이터를 모두 불러오지 못하면 대화의 도착이 늦어지거나 누락될 수 있습니다. [요청이 예정 시각보다 늦게 로딩되는 경우](troubleshooting.md#requests-load-after-they-are-due)를 참고하세요.
+- `error_rate`:
+  - `request_totals.errored`가 `request_totals.total`의 5%를 초과하면 경고합니다.
+  - 지연 시간과 토큰 표는 성공한 요청만 집계하지만 처리량 표에는 오류 요청도 포함됩니다. 모든 요청이 실패하면 지연 시간 표에 표시할 값이 없어도 실행 자체는 정상 종료됩니다. 이때는 이 경고를 보고 백엔드 상태를 확인하세요.
 
 기본 규칙이 설정된 위치는 `src/guidellm/schemas/benchmark/warnings.py`의 `default_warning_rules()`를 참고하세요.
 
@@ -36,12 +42,12 @@ GuideLLM은 각 벤치마크가 끝난 뒤 특정 지표 또는 두 지표의 �
 - `metric.statistic`: `mean`, `max`, `p95` 또는 `sum`입니다. 기본값은 `mean`입니다.
 - `relative_to`: 선택적으로 지정하는 두 번째 지표입니다. 지정하면 관측값은 `metric / relative_to`가 되고 `threshold`는 비율을 나타냅니다. 생략하면 지표 자체가 관측값이 되며 `threshold`는 해당 지표의 단위를 사용합니다.
 - `threshold`: 관측값이 이 값보다 크면 경고합니다.
-- `scale`: 비교하기 전에 통계값에 곱할 값입니다. 기본값은 `1`입니다. 밀리초 단위 지표와 초 단위 지표를 비교할 때는 `0.001`을 사용하세요.
+- `metric.scale` / `relative_to.scale`: 비교 전에 통계에 곱할 배율입니다. 기본값은 `1`입니다. 밀리초 단위 지표를 초 단위 지표와 비교하려면 `0.001`을 사용하세요.
 - `enabled`: `false`로 설정하면 파일에 규칙을 유지하면서 해당 경고를 보고하지 않을 수 있습니다.
 - `note`: 측정 결과 설명 아래에 출력할 추가 정보입니다. 변경해야 할 사항을 안내하거나 링크를 제공하는 데 사용하세요.
 - `when`: 선택적으로 지정하는 경로와 값입니다. 해당 경로의 값이 지정한 값과 같을 때만 규칙이 적용됩니다. 값 자체를 비교하므로 실행 구성 유형과 같은 텍스트도 비교할 수 있습니다.
 
-불리언 지표는 참 또는 거짓으로 비교합니다. `True`는 임곗값 `0`보다 크지만 `False`는 그렇지 않습니다. 경고의 단위는 `boolean`입니다.
+불리언 지표는 참 또는 거짓으로 비교합니다. `True`는 임곗값 `0`보다 크지만 `False`는 그렇지 않습니다. 경고의 단위는 `boolean`입니다. `request_totals.errored`처럼 개수로 끝나는 경로는 그 수치를 그대로 사용합니다. 이때 통계량은 적용되지 않고 개수는 정수로 표시되며 경고의 단위는 `count`입니다.
 
 상태별로 나뉜 지표는 단일 분포가 아닙니다. `time_to_first_token_ms`에는 `successful`, `incomplete`, `errored`, `total` 각각의 요약이 있습니다. 경로의 `.total` 부분은 모든 상태를 포함하는 요약을 선택하고, `statistic: mean`은 해당 요약의 평균을 선택합니다. 두 설정은 서로 독립적이므로, 첫 토큰 생성까지 걸리는 시간의 평균은 `time_to_first_token_ms.total`과 `statistic: mean`으로 지정합니다. `request_latency.total`도 같은 구조입니다. `generation_delay`는 이미 단일 분포이므로 경로에 상태를 나타내는 부분이 없습니다.
 
@@ -51,6 +57,7 @@ GuideLLM은 각 벤치마크가 끝난 뒤 특정 지표 또는 두 지표의 �
 
 - `generation_delay`: 데이터셋에서 다음 대화를 제공할 때까지 대기한 시간(초)입니다. 스케줄러 지표입니다.
 - `request_latency.total`: 모든 상태를 포함한 요청 소요 시간(초)입니다.
+- `request_totals.total`, `request_totals.successful`, `request_totals.incomplete`, `request_totals.errored`: 상태별 요청 수입니다.
 - `time_to_first_token_ms.total`: 첫 토큰 생성까지 걸리는 시간(밀리초)입니다.
 - `time_to_first_output_token_ms.total`: 첫 번째 내용 토큰이 생성될 때까지 걸리는 시간(밀리초)입니다.
 - `time_per_output_token_ms.total`: 출력 토큰당 평균 소요 시간(밀리초)입니다.
@@ -58,10 +65,10 @@ GuideLLM은 각 벤치마크가 끝난 뒤 특정 지표 또는 두 지표의 �
 - `request_dispatch_delay.total`: 예정된 시작 시각보다 늦어진 시간(초)입니다. 프로파일에 도착 일정이 정의되어 있지 않으면 null입니다.
 - `root_dispatch_delay`: 각 대화의 첫 번째 요청이 늦어진 시간(초)입니다. 이후 턴은 제외합니다. 첫 번째 턴에 전송 지연이 하나도 없으면 null입니다.
 - `worker_loop_lag`: 작업자가 요청을 실행하는 동안 이벤트 루프의 타이머가 예정 시각보다 늦게 실행된 시간(초)입니다. 스케줄러 지표입니다.
-- `dataset_incomplete`: 요청 반복자의 모든 항목을 사용하기 전에 스케줄러가 큐에 요청을 추가하는 작업을 중단하면 `true`입니다. 스케줄러는 로더가 모든 대화를 제공한 뒤에만 반복자가 완료되었다고 기록합니다. 따라서 `max_requests`나 `max_duration`으로 실행을 중단하면 데이터셋이 불완전한 것으로 표시되며, 의도적으로 조기에 종료한 실행에서도 내장 trace 규칙이 발동할 수 있습니다. `data_loader.samples`는 반복자 자체의 샘플 수를 제한하므로, 제공된 샘플을 모두 사용한 실행은 완료된 것으로 간주되어 이 규칙이 발동하지 않습니다.
+- `dataset_incomplete`: 요청 반복자의 모든 항목을 사용하기 전에 스케줄러가 큐에 요청을 추가하는 작업을 중단하면 `true`입니다. 스케줄러는 로더가 모든 대화를 제공한 뒤에만 반복자가 완료되었다고 기록합니다. 따라서 `max_requests`나 `max_duration`으로 실행을 중단하면 데이터셋이 불완전한 것으로 표시되며, 의도적으로 조기에 종료한 실행에서도 내장 트레이스 규칙이 발동할 수 있습니다. `data_loader.samples`는 반복자 자체의 샘플 수를 제한하므로, 제공된 샘플을 모두 사용한 실행은 완료된 것으로 간주되어 이 규칙이 발동하지 않습니다.
 - `strategy_type`: `trace`나 `concurrent`와 같은 실행 구성 유형의 식별자입니다.
 
-다음과 같이 설정하면 trace 실행에서 데이터셋을 완전히 불러오지 못했을 때만 경고하고, 다른 실행 구성 유형에서는 경고하지 않습니다:
+다음과 같이 설정하면 트레이스 실행에서 데이터셋을 완전히 불러오지 못했을 때만 경고하고, 다른 실행 구성 유형에서는 경고하지 않습니다:
 
 ```yaml
 - code: dataset_incomplete
@@ -105,7 +112,10 @@ spec:
 ```bash
 guidellm run \
   --config scenario.yaml \
-  --backend kind=openai_http,target=http://localhost:8000
+  --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60 \
+  --data kind=synthetic_text,prompt_tokens=128,output_tokens=256
 ```
 
 `metrics.warnings`는 [내장 규칙](#built-in-rules)을 대체합니다. 계속 사용할 규칙을 모두 포함하세요.

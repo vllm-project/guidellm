@@ -1,6 +1,6 @@
 ---
 weight: -2
-source_sha256: !!str "f80165145781b50f132462684229058aaeb9b76c429a46e788f53ebeea8d819f"
+source_sha256: !!str "d2d029d5bd7788621fdfb962d9b48d3dd4747d3707cb2c2df055b679fb90977f"
 ---
 
 # 데이터셋 {#datasets}
@@ -23,16 +23,17 @@ guidellm run --data kind=<TYPE>,key=value,... [other options...]
 
 - 데이터셋 소스 및 유형. 지원되는 유형:
   - `synthetic_text` — 합성 프롬프트를 실시간으로 생성합니다. 필수 필드: `prompt_tokens`. 선택 사항: `output_tokens`, `turns`, `prefix_tokens`, `prefix_count`, `prefix_buckets` 및 분포 제어 파라미터(`prompt_tokens_stdev`, `output_tokens_stdev` 등).
-  - `huggingface`(별칭 `hf`) — HuggingFace Hub 또는 로컬 디렉터리/파일에서 불러옵니다. 필수 필드: `source`(데이터셋 ID 또는 경로). 데이터셋을 불러오는 데 필요한 인자(예를 들어 `split`, `name`)는 `load_kwargs`로 전달합니다.
+  - `huggingface`(별칭 `hf`) — Hugging Face Hub 또는 로컬 디렉터리/파일에서 불러옵니다. 필수 필드: `source`(데이터셋 ID 또는 경로). 데이터셋을 불러오는 데 필요한 인자(예를 들어 `split`, `name`)는 `load_kwargs`로 전달합니다.
   - `json_file`, `csv_file`, `text_file`, `parquet_file`, `arrow_file`, `hdf5_file`, `tar_file` — 로컬 파일에서 불러옵니다. 필수 필드: `path`.
   - `db_file` — `load_kwargs.sql`을 사용하여 데이터베이스에서 행을 불러옵니다. 필수 필드: SQLAlchemy 형식의 URI인 `uri`. GuideLLM은 현재 `sqlite:///prompts.db`와 같은 SQLite URI만 지원합니다.
-  - `trace_synthetic`, `mooncake`, `weka`, `otel` — `--profile kind=replay`로 trace를 재생합니다. 필수 필드: 다른 데이터셋 유형을 가리키는 중첩된 `source`(예를 들어 `source.kind=json_file,source.path=trace.jsonl` 또는 `source.kind=huggingface,source.source=org/dataset`). 선택 사항: `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`, `time_scale`, `copies` 및 기타 형식별 옵션. [Trace 파일 형식](trace_replay.md)을 참고하세요.
+  - `in_memory_dict`, `in_memory_dict_list`, `in_memory_item_list` — `data` 필드에 Python 객체를 직접 전달합니다. 일반적으로 API나 시나리오 파일에서 사용합니다. 열별 값을 담은 딕셔너리, 딕셔너리 목록 또는 기본형 값의 목록을 지정할 수 있습니다.
+  - `trace_synthetic`, `mooncake`, `weka`, `otel` — `--profile kind=replay`로 트레이스를 재생합니다. 필수 필드: 다른 데이터셋 유형을 가리키는 중첩된 `source`(예를 들어 `source.kind=json_file,source.path=trace.jsonl` 또는 `source.kind=huggingface,source.source=org/dataset`). 선택 사항: `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`, `time_scale`, `copies` 및 기타 형식별 옵션. [트레이스 파일 형식](trace_replay.md)을 참고하세요.
 
-`*_file` 데이터셋 유형 중 로컬 `path`를 받는 유형에서 경로는 정확히 하나의 파일을 지정합니다. 파일이나 디렉터리 이름의 glob 문자는 패턴으로 해석하지 않고 문자 그대로 처리합니다.
+`*_file` 데이터셋 유형 중 로컬 `path`를 받는 유형에서 경로는 정확히 하나의 파일을 지정합니다. 파일이나 디렉터리 이름에 와일드카드 문자가 있어도 패턴으로 해석하지 않고 문자 그대로 처리합니다.
 
 또한 데이터 인자인 `load_kwargs`로 데이터셋을 불러오는 데 필요한 추가 인자를 지정할 수 있습니다:
 
-- load_kwargs: 데이터셋을 불러오는 데 필요한 추가 인자입니다. 예를 들어, `--data '{"kind":"huggingface","source":"my/dataset","load_kwargs":{"split":"test"}}'`로 데이터셋의 분할을 지정할 수 있습니다. Trace 유형도 동일한 방식으로 `load_kwargs`를 받아 소스 로더에 전달합니다.
+- load_kwargs: 데이터셋을 불러오는 데 필요한 추가 인자입니다. 예를 들어, `--data '{"kind":"huggingface","source":"my/dataset","load_kwargs":{"split":"test"}}'`로 데이터셋의 분할을 지정할 수 있습니다. 트레이스 유형도 동일한 방식으로 `load_kwargs`를 받아 소스 로더에 전달합니다.
 
 SQLite 데이터베이스의 경우 `load_kwargs.sql`로 쿼리를 전달하세요. 예를 들어, `--data '{"kind":"db_file","uri":"sqlite:///prompts.db","load_kwargs":{"sql":"SELECT text FROM samples"}}'`로 지정합니다.
 
@@ -40,7 +41,9 @@ SQLite 데이터베이스의 경우 `load_kwargs.sql`로 쿼리를 전달하세�
 
 `--data-loader`와 설정 문자열로 데이터 로더를 지정할 수 있습니다. 현재 지원되는 유형은 `pytorch`뿐입니다:
 
-- `--data-loader kind=pytorch,samples=1000,num_workers=4,shuffle=true`
+- `--data-loader kind=pytorch,samples=1000,shuffle=true`
+
+PyTorch 로더는 `num_workers` 인자를 받지만 현재 기본값 `1`만 지원합니다. 다른 값을 지정하면 경고가 표시됩니다.
 
 ### 토크나이저 {#tokenizer}
 
@@ -48,7 +51,7 @@ SQLite 데이터베이스의 경우 `load_kwargs.sql`로 쿼리를 전달하세�
 
 - `--tokenizer '{"kind":"huggingface_auto","model":"path/to/processor","load_kwargs":{"use_fast":false}}'`
 
-HuggingFace 모델을 불러오는 데 사용자 지정 코드가 필요하면 `trust_remote_code`를 `load_kwargs`로 전달하세요. [문제 해결: trust_remote_code](troubleshooting.md#tokenizer-trust_remote_code)를 참고하세요.
+Hugging Face 모델을 불러오는 데 사용자 지정 코드가 필요하면 `trust_remote_code`를 `load_kwargs`로 전달하세요. [문제 해결: trust_remote_code](troubleshooting.md#tokenizer-trust_remote_code)를 참고하세요.
 
 데이터셋이 표준과 다른 열 이름을 사용하는 경우 `--data-column-mapper`로 해당 열을 GuideLLM이 예상하는 열 이름에 매핑할 수 있습니다. 특히 다음과 같은 경우에 유용합니다:
 
@@ -89,7 +92,7 @@ guidellm run \
   --data-loader kind=pytorch,shuffle=true
 ```
 
-## 데이터셋 유형
+## 데이터셋 유형 {#dataset-types}
 
 GuideLLM은 여러 유형의 데이터셋을 지원하며, 각 유형에는 고유한 장점과 활용 사례가 있습니다. 아래에서는 합성 데이터, Hugging Face 데이터셋, 파일 기반 데이터셋 및 메모리 내 데이터셋을 포함한 주요 데이터셋 유형을 설명합니다.
 
@@ -173,7 +176,7 @@ guidellm run \
   --data kind=huggingface,source=path/to/dataset
 ```
 
-HuggingFace의 `load_dataset` 옵션은 `load_kwargs`로 전달하세요:
+Hugging Face의 `load_dataset` 옵션은 `load_kwargs`로 전달하세요:
 
 ```bash
 --data '{"kind":"huggingface","source":"my/dataset","load_kwargs":{"split":"train"}}'
@@ -183,7 +186,7 @@ HuggingFace의 `load_dataset` 옵션은 `load_kwargs`로 전달하세요:
 
 - Hugging Face 데이터셋은 ID, 로컬 디렉터리 또는 로컬 Python 파일의 경로로 지정할 수 있습니다.
 - 지원되는 Hugging Face 데이터셋 형식은 `datasets` 라이브러리의 `load_dataset` 함수로 불러올 수 있어야 하며, `Dataset`, `DatasetDict`, `IterableDataset` 또는 `IterableDatasetDict`로 표현할 수 있는 형식입니다. 지원되는 데이터 유형과 내부적으로 사용하는 `load_dataset`의 추가 인자에 대한 자세한 내용은 [Hugging Face 데이터셋 문서](https://huggingface.co/docs/datasets/en/loading#hugging-face-hub)를 참고하세요.
-- 환경 변수에 `GUIDELLM__PREFERRED_PROMPT_TOKENS_SOURCE="local"` 또는 `GUIDELLM__PREFERRED_OUTPUT_TOKENS_SOURCE="local"`이 설정된 경우에만 토크나이저가 필요합니다. 이 경우 `--tokenizer kind=huggingface_auto,model=...`로 토크나이저를 지정해야 합니다. 설정되지 않은 경우 전달된 모델이나 백엔드에서 가져온 모델을 토크나이저에 사용합니다.
+- 토크나이저의 기본값은 백엔드가 알려준 모델입니다. 모델 이름이 Hugging Face ID나 로컬 토크나이저 경로가 아니거나 다른 토크나이저로 토큰 수를 계산하려면 `--tokenizer kind=huggingface_auto,model=<id-or-path>`로 지정하세요.
 
 ### 파일 기반 데이터셋 {#file-based-datasets}
 
@@ -191,38 +194,38 @@ GuideLLM은 텍스트, CSV, JSON 등 다양한 데이터셋 파일 형식을 지
 
 #### 지원되는 형식 및 예제
 
-- **텍스트 파일(`.txt`, `.text`)**: 각 줄을 별도의 프롬프트로 사용합니다.
+- **텍스트 파일(`.txt`, `.text`):** 각 줄을 별도의 프롬프트로 사용합니다.
 
   ```
   Hello, how are you?
   What is your name?
   ```
 
-- **CSV 파일(`.csv`)**: 각 행은 별도의 데이터셋 항목이며, 첫 번째 행에는 열 이름이 포함됩니다. 열에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 열을 포함할 수 있습니다.
+- **CSV 파일(`.csv`):** 각 행은 별도의 데이터셋 항목이며, 첫 번째 행에는 열 이름이 포함됩니다. 열에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 열을 포함할 수 있습니다.
 
   ```csv
   prompt,output_tokens_count,additional_column,additional_column2
-  Hello, how are you?,5,foo,bar
+  "Hello, how are you?",5,foo,bar
   What is your name?,3,baz,qux
   ```
 
-- **JSON Lines 파일(`.jsonl`)**: 각 줄은 별도의 JSON 객체입니다. 객체에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
+- **JSON Lines 파일(`.jsonl`):** 각 줄은 별도의 JSON 객체입니다. 객체에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
 
   ```json
   {"prompt": "Hello, how are you?", "output_tokens_count": 5, "additional_column": "foo", "additional_column2": "bar"}
   {"prompt": "What is your name?", "output_tokens_count": 3, "additional_column": "baz", "additional_column2": "qux"}
   ```
 
-- **Trace 파일(지원되는 trace 파일 형식의 `.jsonl`, `.json`, `.csv` 또는 `.parquet`)**: 재생을 위한 전용 파일입니다. `--profile kind=replay`와 함께 사용하여 각 행의 타임스탬프와 토큰 길이로 trace 이벤트를 재생합니다. 타임스탬프는 일관된 영점을 기준으로 하는 공통 시간축에서 초 단위 숫자로 표현되어야 합니다. 단, `otel`은 ISO-8601 형식의 `start_time` 값과 HuggingFace에서 디코딩한 `datetime` 객체를 에포크 초로 변환합니다. GuideLLM은 타임스탬프를 정렬하고 첫 번째 이벤트를 기준으로 한 상대 시간으로 변환한 후 스케줄링합니다. [Trace 재생 벤치마킹](../getting-started/benchmark.md#trace-replay-benchmarking)을 참고하세요.
+- **트레이스 파일(지원되는 트레이스 파일 형식의 `.jsonl`, `.json`, `.csv` 또는 `.parquet`):** 재생을 위한 전용 파일입니다. `--profile kind=replay`와 함께 사용하여 각 행의 타임스탬프와 토큰 길이로 트레이스 이벤트를 재생합니다. 타임스탬프는 일관된 영점을 기준으로 하는 공통 시간축에서 초 단위 숫자로 표현되어야 합니다. 단, `otel`은 ISO-8601 형식의 `start_time` 값과 Hugging Face에서 디코딩한 `datetime` 객체를 에포크 초로 변환합니다. GuideLLM은 타임스탬프를 정렬하고 첫 번째 이벤트를 기준으로 한 상대 시간으로 변환한 후 스케줄링합니다. [트레이스 재생 벤치마킹](../getting-started/benchmark.md#trace-replay-benchmarking)을 참고하세요.
 
   ```json
   {"timestamp": 1234500.0, "input_length": 256, "output_length": 128}
   {"timestamp": 1234500.5, "input_length": 512, "output_length": 64}
   ```
 
-  이 예시에서 두 번째 요청은 첫 번째 요청으로부터 0.5초 후에 실행되도록 예약됩니다. GuideLLM이 요청을 스케줄링하고 합성 페이로드를 생성하기 전에 trace 행을 타임스탬프 순서로 정렬합니다. 이를 통해 각 예약된 이벤트가 같은 행의 프롬프트 및 출력 토큰 길이와 일치하도록 유지합니다.
+  이 예시에서 두 번째 요청은 첫 번째 요청으로부터 0.5초 후에 실행되도록 예약됩니다. GuideLLM이 요청을 스케줄링하고 합성 페이로드를 생성하기 전에 트레이스 행을 타임스탬프 순서로 정렬합니다. 이를 통해 각 예약된 이벤트가 같은 행의 프롬프트 및 출력 토큰 길이와 일치하도록 유지합니다.
 
-  Trace를 불러오려면 지원되는 [trace 파일 형식](trace_replay.md#supported-formats)을 사용하세요:
+  트레이스를 불러오려면 지원되는 [트레이스 파일 형식](trace_replay.md#supported-formats)을 사용하세요:
 
   ```bash
   guidellm run \
@@ -231,7 +234,7 @@ GuideLLM은 텍스트, CSV, JSON 등 다양한 데이터셋 파일 형식을 지
     --data kind=trace_synthetic,source.kind=json_file,source.path=path/to/trace.jsonl,time_scale=1.0
   ```
 
-  모든 trace 형식은 기본적으로 "timestamp", "input_length", "output_length" 열을 찾습니다. Trace에서 다른 열 이름을 사용한다면 데이터 설정에 `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`을 포함하세요:
+  모든 트레이스 형식은 기본적으로 "timestamp", "input_length", "output_length" 열을 찾습니다. 트레이스에서 다른 열 이름을 사용한다면 데이터 설정에 `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`을 포함하세요:
 
   ```bash
   guidellm run \
@@ -250,11 +253,11 @@ GuideLLM은 텍스트, CSV, JSON 등 다양한 데이터셋 파일 형식을 지
     --constraint kind=max_requests,count=30
   ```
 
-  기본값은 기록된 `gen_ai.input.messages`와 `history=trace`이며, 각 스팬의 전체 입력을 사용합니다(`history_context=new`). `history=runtime`을 전달하면 새 메시지만 전송하고 DAG를 통해 실제 생성된 응답을 연결합니다. `gen_ai.input.messages`가 없는 스팬에는 `trace_synthetic`을 사용해야 합니다. 로컬 JSONL은 `source.kind=json_file,source.path=...`와 동일한 `history` 설정을 사용합니다. [Trace 파일 형식](trace_replay.md#otel)을 참고하세요.
+  기본값은 기록된 `gen_ai.input.messages`와 `history=trace`이며, 각 스팬의 전체 입력을 사용합니다(`history_context=new`). `history=runtime`을 전달하면 새 메시지만 전송하고 DAG를 통해 실제 생성된 응답을 연결합니다. `gen_ai.input.messages`가 없는 스팬에는 `trace_synthetic`을 사용해야 합니다. 로컬 JSONL은 `source.kind=json_file,source.path=...`와 동일한 `history` 설정을 사용합니다. [트레이스 파일 형식](trace_replay.md#otel)을 참고하세요.
 
-  재생 시 `time_scale`을 `--data`에 지정하면 대기 시간 및 패킹 제한이 적용된 뒤 trace 이벤트 사이의 시간 간격에 배율을 적용합니다. 대기 시간 제한(`max_wait`, `max_session_wait`, `min_concurrent_sessions`)은 `time_scale` 적용 전에 원본 trace의 시간(초)을 기준으로 적용됩니다. 병렬성을 높이려면 이러한 패킹 옵션을 우선 사용하세요. 패킹된 데이터셋이 벤치마크를 실행하기에 너무 짧으면 `copies`로 순차적으로 반복 재생하세요. Replay 프로파일은 스케줄러 측의 `time_scale`도 `--profile kind=replay`에서 받습니다. 불러와서 재생할 trace 행의 수를 제한하려면 `--data-loader kind=pytorch,samples=1000`을 사용하세요. `--constraint kind=max_requests,count=<n>`은 실행 중 요청 완료 수를 기준으로 종료하는 제약 조건으로만 사용하며, 파일에서 불러오는 trace 행의 수를 제한하지 않습니다. `--constraint kind=max_duration,seconds=<n>`은 재생 중 대기를 포함하여 진행 중인 대기 작업도 취소합니다.
+  재생 시 `--data`의 `time_scale`은 대기·동시성 옵션을 적용한 뒤 트레이스 이벤트 사이의 간격을 조정합니다. `max_wait`, `max_session_wait`, `min_concurrent_sessions`, `max_concurrent_sessions`는 `time_scale` 적용 전 원본 트레이스의 초 단위 시간을 기준으로 합니다. `max_concurrent_sessions`는 기록된 소요 시간(WEKA의 경우 `api_time`)으로 계산한 세션 종료 시각까지 해당 실행 슬롯을 유지합니다. 단일 요청 트레이스에서 이 옵션을 적용하려면 소요 시간 열이 필요합니다. 먼저 동시성 옵션으로 병렬도를 높이거나 제한하고, 시간을 조정한 데이터셋이 너무 짧으면 `copies`로 순차 반복하세요. 재생 프로파일에서는 `--profile kind=replay`의 `time_scale`로 스케줄러 측 배율도 지정할 수 있습니다. 재생할 트레이스 행 수를 제한하려면 `--data-loader kind=pytorch,samples=1000`을 사용하세요. `--constraint kind=max_requests,count=<n>`은 실행 중 완료 요청 수만 제한하며 파일에서 읽을 행 수는 제한하지 않습니다. `--constraint kind=max_duration,seconds=<n>`은 재생을 위해 대기 중인 작업도 취소합니다.
 
-- **JSON 파일(`.json`)**: 전체 데이터셋이 특정 키 아래에 중첩된 JSON 객체 배열로 표현됩니다. 사용할 키를 올바르게 지정하려면 `--data-column-mapper` 인자에 배열이 있는 위치를 나타내는 `"field": "NAME"`을 전달해야 합니다. 객체에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
+- **JSON 파일(`.json`):** 특정 키 아래에 중첩된 객체 배열이 데이터셋 전체를 나타냅니다. 배열을 담은 키는 `load_kwargs.field`로 지정하세요(예: `--data '{"kind":"json_file","path":"dataset.json","load_kwargs":{"field":"data"}}'`). 각 객체에는 `prompt` 등 프롬프트 열로 사용할 필드가 있어야 합니다. 추가 필드는 앞서 설명한 `--data-column-mapper`의 별칭에 맞춰 포함할 수 있습니다.
 
   ```json
   {
@@ -297,15 +300,15 @@ guidellm run \
 
 #### 지원되는 형식 및 예제
 
-- **열과 값으로 구성된 딕셔너리**: 각 키는 열 이름이고 값은 데이터 포인트의 리스트입니다. 키에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 열을 포함할 수 있습니다.
+- **열과 값으로 구성된 딕셔너리:** 각 키는 열 이름이고 값은 데이터 포인트의 리스트입니다. 키에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 열을 포함할 수 있습니다.
   ```python
   {"column1": ["value1", "value2"], "column2": ["value3", "value4"]}
   ```
-- **딕셔너리 리스트**: 각 딕셔너리는 키-값 쌍으로 구성된 단일 데이터 포인트를 나타냅니다. 딕셔너리에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
+- **딕셔너리 리스트:** 각 딕셔너리는 키-값 쌍으로 구성된 단일 데이터 포인트를 나타냅니다. 딕셔너리에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
   ```python
   [{"column1": "value1", "column2": "value3"}, {"column1": "value2", "column2": "value4"}]
   ```
-- **항목 리스트**: 각 항목은 단일 데이터 포인트입니다. 항목에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
+- **항목 리스트:** 각 항목은 단일 데이터 포인트입니다. 항목에는 프롬프트 열로 사용할 `prompt` 또는 일반적으로 사용되는 다른 프롬프트 이름이 포함되어야 합니다. 앞서 설명한 `--data-column-mapper` 인자의 별칭을 기준으로 추가 필드를 포함할 수 있습니다.
   ```python
   ["value1", "value2", "value3"]
   ```
@@ -313,15 +316,36 @@ guidellm run \
 #### 사용 예제
 
 ```python
+import asyncio
+
 from guidellm.benchmark import benchmark_generative_text
+from guidellm.schemas.benchmark import BenchmarkScenario
 
-data = [
-    {"prompt": "Hello", "output": "Hi"},
-    {"prompt": "How are you?", "output": "I'm fine."}
-]
+def main():
+    data = [
+        {"prompt": "Hello", "output": "Hi"},
+        {"prompt": "How are you?", "output": "I'm fine."},
+    ]
 
-benchmark_generative_text(data=data, ...)
+    scenario = BenchmarkScenario.create(
+        spec={
+            "backend": {"kind": "openai_http", "target": "http://localhost:8000"},
+            "profile": {"kind": "synchronous"},
+            "data": [{"kind": "in_memory_dict_list", "data": data}],
+            "constraints": [{"kind": "max_requests", "count": 2}],
+            "outputs": [{"kind": "json", "path": "benchmarks.json"}],
+        },
+        scenario=(),
+    )
+
+    asyncio.run(benchmark_generative_text(args=scenario, progress=False))
+
+
+if __name__ == "__main__":
+    main()
 ```
+
+이 예제는 Python 스크립트로 저장하세요. `__main__` 가드가 있어야 새로 시작한 작업 프로세스가 이 스크립트를 가져올 때 벤치마크를 다시 시작하지 않습니다.
 
 #### 참고 사항
 
@@ -329,7 +353,7 @@ benchmark_generative_text(data=data, ...)
 - 딕셔너리에서는 모든 열의 샘플 수가 같아야 합니다.
 - 딕셔너리 리스트에서는 모든 항목의 키가 같아야 합니다.
 - 항목 리스트에서는 모든 요소의 유형이 같아야 합니다.
-- 환경 변수에 `GUIDELLM__PREFERRED_PROMPT_TOKENS_SOURCE="local"` 또는 `GUIDELLM__PREFERRED_OUTPUT_TOKENS_SOURCE="local"`이 설정된 경우에만 토크나이저가 필요합니다. 이 경우 `--tokenizer kind=huggingface_auto,model=...`로 토크나이저를 지정해야 합니다. 설정되지 않은 경우 전달된 모델이나 서버에서 가져온 모델을 토크나이저에 사용합니다.
+- 토큰 수를 계산하려면 토크나이저가 필요합니다. 기본값은 백엔드가 알려준 모델입니다. 모델 이름이 Hugging Face ID나 로컬 토크나이저 경로가 아니면 `--tokenizer kind=huggingface_auto,model=<id-or-path>`로 직접 지정하세요.
 
 ## 데이터셋 전처리
 
@@ -355,12 +379,12 @@ guidellm preprocess dataset \
 
 ### 필수 인자
 
-| 인자          | 설명                                                                                                                                                      |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATA`        | 처리할 데이터셋 지정. [데이터셋 설정](#datasets)에 설명된 모든 데이터셋 형식 지원. 이 데이터셋 설정의 `load_kwargs`로 로더 옵션 전달                      |
-| `OUTPUT_PATH` | 파일 확장자를 포함한 처리된 데이터셋의 저장 경로(예를 들어 `processed_dataset.jsonl`, `output.csv`)                                                       |
-| `--tokenizer` | **필수.** 레지스트리 형식의 토크나이저 설정(예를 들어 `--tokenizer kind=huggingface_auto,model=gpt2`). 선택적인 생성자 키워드 인자는 `load_kwargs`로 전달 |
-| `--strategy`  | **필수.** 목표 토큰 수 및 짧은 프롬프트 처리 방식을 포함한 전처리 전략. [전처리 전략](#preprocess-strategy) 참고                                          |
+| 인자          | 설명                                                                                                                                                        |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATA`        | 처리할 데이터셋을 지정합니다. [데이터셋 유형](#dataset-types)에서 설명한 모든 형식을 지원합니다. 로더 옵션은 이 데이터셋 설정의 `load_kwargs`로 전달합니다. |
+| `OUTPUT_PATH` | 파일 확장자를 포함한 처리된 데이터셋의 저장 경로(예를 들어 `processed_dataset.jsonl`, `output.csv`)                                                         |
+| `--tokenizer` | **필수.** 레지스트리 형식의 토크나이저 설정(예를 들어 `--tokenizer kind=huggingface_auto,model=gpt2`). 선택적인 생성자 키워드 인자는 `load_kwargs`로 전달   |
+| `--strategy`  | **필수.** 목표 토큰 수 및 짧은 프롬프트 처리 방식을 포함한 전처리 전략. [전처리 전략](#preprocess-strategy) 참고                                            |
 
 ### 예제
 
@@ -440,7 +464,7 @@ guidellm preprocess dataset \
 
 **지원되는 열 유형:**
 
-- `text_column`: 기본 프롬프트 텍스트(기본값: `prompt`, `instruction`, `question`, `input`, `context`, `content`, `text`)
+- `text_column`: 주 프롬프트 텍스트(기본 열 이름: `prompt`, `instruction`, `question`, `input`, `context`, `content`, `conversation`, `turn`, `text`)
 - `raw_messages_column`: 현재 턴의 Chat Completions 메시지(`[{role, content}, …]`; 기본값: `messages`, `chat_messages`). `/v1/chat/completions`는 메시지를 그대로 전송합니다. 다른 요청 형식에서는 이 메시지로부터 `prompt`/`input`을 구성할 수 없으면 중단합니다.
 - `prefix_column`: 시스템 프롬프트 또는 접두사(기본값: `system_prompt`, `system`, `prefix`)
 - `prompt_tokens_count_column`: 프롬프트 토큰 수를 포함한 열(기본값: `prompt_tokens_count`, `input_tokens_count`)
@@ -501,7 +525,7 @@ guidellm preprocess dataset \
     --data-column-mapper kind=generative_column_mapper,column_mappings.text_column=user_question,column_mappings.prefix_column=system_instruction
 ```
 
-**예제 2: 분포와 concatenate 전략을 사용하는 전처리**
+**예제 2: 분포와 이어 붙이기 전략(`concatenate`)을 사용하는 전처리**
 
 ```bash
 guidellm preprocess dataset \
@@ -512,7 +536,7 @@ guidellm preprocess dataset \
     --seed kind=static,value=123
 ```
 
-**예제 3: 토크나이저 로딩 키워드 인자, 접두사 제한 및 count_prefix를 사용하는 전처리**
+**예제 3: 토크나이저 로드 인자, 접두사 제한 및 접두사 토큰 수 집계(`count_prefix`)를 사용하는 전처리**
 
 ```bash
 guidellm preprocess dataset \

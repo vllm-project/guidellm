@@ -200,7 +200,7 @@ GuideLLM supports various file formats for datasets, including text, CSV, JSON, 
 
   ```csv
   prompt,output_tokens_count,additional_column,additional_column2
-  Hello, how are you?,5,foo,bar
+  "Hello, how are you?",5,foo,bar
   What is your name?,3,baz,qux
   ```
 

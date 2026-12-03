@@ -1,6 +1,6 @@
 ---
 weight: 6
-source_sha256: !!str "1b9b1e2303c7eb8d4284e25cea190e54254bead366414b53bde50d857a227a36"
+source_sha256: !!str "d2ef3e87882213971d1804f4cf4fb0cf0ddb86a293f7b613889a0b6bd6e2945b"
 ---
 
 # 도구 호출
@@ -15,6 +15,8 @@ GuideLLM은 여러 턴에 걸쳐 도구를 호출하는 워크로드의 벤치�
 
 - **`/v1/chat/completions`** 엔드포인트는 `tool_calls` 배열이 포함된 `role: "assistant"` 메시지 뒤에 도구 결과를 담은 `role: "tool"` 메시지를 배치합니다.
 - **`/v1/responses`** 엔드포인트는 `input` 배열에서 `function_call` 항목 뒤에 `function_call_output` 항목을 배치합니다.
+
+스트리밍으로 수신한 도구 호출 인자는 조각 단위로 버퍼에 저장했다가 응답을 구성할 때 합칩니다. 인자가 일부만 도착한 상태에서 스트림이 끝나도 동일하게 처리합니다. `/v1/responses`에서는 `response.function_call_arguments.done`에 완전한 인자가 있으면 앞선 조각을 그 값으로 대체하고, 해당 값이 없으면 조각을 유지합니다.
 
 도구 호출 메시지의 전체 전송 형식은 [OpenAI 함수 호출 가이드](https://developers.openai.com/api/docs/guides/function-calling)를 참고하세요.
 
@@ -37,6 +39,7 @@ GuideLLM은 현재 클라이언트 측 모의 도구 호출(`turn_type="client_t
 guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","extras":{"body":{"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"}}}}}]}}}' \
   --data kind=synthetic_text,prompt_tokens=200,output_tokens=100,turns=3,server_tool_call_turns=-1 \
+  --profile kind=concurrent,streams=5 \
   --constraint kind=max_requests,count=30
 ```
 
@@ -149,7 +152,7 @@ guidellm run \
 
 `tool_response_tokens_stdev`, `tool_response_tokens_min`, `tool_response_tokens_max` 필드는 `prompt_tokens_*` 및 `output_tokens_*`의 분포 파라미터와 동일하게 동작합니다.
 
-**2. WEKA trace** — 어떤 턴에서 도구를 호출할지는 파일의 `stop` 및 `input_types`에서 가져오지만, 파일에는 도구 스키마가 없습니다. 합성 데이터와 마찬가지로 `--data kind=weka`에 `tools`를 지정하고 필요하면 `tool_response_tokens`도 전달하세요. 도구를 호출할 턴은 직접 설정할 수 없으며 `tool_call_turns`는 적용되지 않습니다.
+**2. WEKA 트레이스** — 어떤 턴에서 도구를 호출할지는 파일의 `stop` 및 `input_types`에서 가져오지만, 파일에는 도구 스키마가 없습니다. 합성 데이터와 마찬가지로 `--data kind=weka`에 `tools`를 지정하고 필요하면 `tool_response_tokens`도 전달하세요. 도구를 호출할 턴은 직접 설정할 수 없으며 `tool_call_turns`는 적용되지 않습니다.
 
 ```bash
 guidellm run \
@@ -161,7 +164,7 @@ guidellm run \
 
 `tools`를 생략하면 합성 데이터와 동일한 내장 기본 도구를 사용합니다.
 
-**3. OTEL trace** — 파일에서 스팬 출력에 포함된 어시스턴트의 `tool_call` 부분이나 `tool_calls`, `tool_call`, `tool_use`, `function_call` 중 하나로 기록된 `gen_ai.response.finish_reasons` 값을 기준으로 도구 호출 턴을 결정합니다. 스키마는 `gen_ai.tool.definitions`에서 가져오며, 해당 속성이 없으면 기본 합성 도구를 사용합니다. 기록된 도구 결과 문자열을 주입할 때는 현재 실행의 `tool_call_id`에 다시 연결합니다. `--data kind=otel`에 `tool_choice=required`(기본값) 또는 `tool_choice=auto`를 전달하세요. 기록된 메시지는 Chat Completions 형식의 딕셔너리이므로 `/v1/chat/completions`에서 재생하세요. 다른 요청 형식에서는 `raw_messages_column`으로 `prompt` 또는 `input`을 구성할 수 없어 실행이 중단됩니다. 백엔드의 `tool_call_missing_behavior` 설정은 그대로 적용됩니다. [Trace 재생](trace_replay.md#otel)을 참고하세요.
+**3. OTEL 트레이스** — 파일에서 스팬 출력에 포함된 어시스턴트의 `tool_call` 부분이나 `tool_calls`, `tool_call`, `tool_use`, `function_call` 중 하나로 기록된 `gen_ai.response.finish_reasons` 값을 기준으로 도구 호출 턴을 결정합니다. 스키마는 `gen_ai.tool.definitions`에서 가져오며, 해당 속성이 없으면 기본 합성 도구를 사용합니다. 기록된 도구 결과 문자열을 주입할 때는 현재 실행의 `tool_call_id`에 다시 연결합니다. `--data kind=otel`에 `tool_choice=required`(기본값) 또는 `tool_choice=auto`를 전달하세요. 기록된 메시지는 Chat Completions 형식의 딕셔너리이므로 `/v1/chat/completions`에서 재생하세요. 다른 요청 형식에서는 `raw_messages_column`으로 `prompt` 또는 `input`을 구성할 수 없어 실행이 중단됩니다. 백엔드의 `tool_call_missing_behavior` 설정은 그대로 적용됩니다. [트레이스 재생](trace_replay.md#otel)을 참고하세요.
 
 **4. 도구 열이 있는 데이터셋** — `madroid/glaive-function-calling-openai`처럼 도구 정의가 포함된 데이터셋은 그대로 사용할 수 있습니다. 열 매퍼는 이름이 `tools`, `functions` 또는 `tool_definitions`인 열을 자동으로 찾습니다:
 
@@ -203,6 +206,7 @@ guidellm run \
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,tool_call_missing_behavior=ignore_continue,extras.body.tool_choice=auto \
   --data kind=synthetic_text,prompt_tokens=200,output_tokens=100,turns=3,tool_call_turns=2 \
+  --profile kind=concurrent,streams=5 \
   --constraint kind=max_requests,count=30
 ```
 

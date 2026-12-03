@@ -1,6 +1,6 @@
 ---
 weight: 15
-source_sha256: !!str "4746fb9ee04e8a0307e680518dd67c832e94c67f8705760ea9e9ee6283cbdbda"
+source_sha256: !!str "fe0b22e16a2382148358a9af7a53dd226362964f4ffe9b9cd70d61c8b0ae6c5c"
 ---
 
 # 문제 해결
@@ -9,12 +9,12 @@ source_sha256: !!str "4746fb9ee04e8a0307e680518dd67c832e94c67f8705760ea9e9ee6283
 
 | 증상                                                                   | 항목                                                                         |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| 요청이 실패하거나 결과가 올바르지 않음                                 | [디버그 logging](#debug-logging)                                             |
-| 요청이 예정 시각보다 늦게 도착하거나 trace를 완전히 불러오지 못함      | [요청이 예정 시각보다 늦게 로딩되는 경우](#requests-load-after-they-are-due) |
+| 요청이 실패하거나 결과가 올바르지 않음                                 | [디버그 로깅](#debug-logging)                                                |
+| 요청이 예정 시각보다 늦게 도착하거나 트레이스를 완전히 불러오지 못함   | [요청이 예정 시각보다 늦게 로딩되는 경우](#requests-load-after-they-are-due) |
 | 모델의 토크나이저를 불러올 때 사용자 지정 코드 오류 발생               | [토크나이저: trust_remote_code](#tokenizer-trust_remote_code)                |
 | macOS에서 `Worker process ... died unexpectedly (signal 11)` 오류 발생 | [macOS 작업 프로세스의 비정상 종료](#macos-worker-crash-signal-11)           |
 
-## 디버그 logging {#debug-logging}
+## 디버그 로깅 {#debug-logging}
 
 요청 처리와 작업 프로세스의 시작 과정을 확인하려면 디버그 출력을 활성화하세요:
 
@@ -22,9 +22,9 @@ source_sha256: !!str "4746fb9ee04e8a0307e680518dd67c832e94c67f8705760ea9e9ee6283
 GUIDELLM__LOGGING__CONSOLE_LOG_LEVEL=DEBUG guidellm run ... --disable-progress
 ```
 
-`guidellm env`를 실행하여 설정이 적용되었는지 확인하세요. `--disable-progress`는 선택 사항이지만, 대화형 진행 상황 표시가 콘솔 로그 메시지를 덮어쓸 수 있습니다. 또는 [logging 가이드(영문)](../../developer/developing.md#logging)에서 설명하는 파일 로그를 사용할 수 있습니다.
+`guidellm env`를 실행하여 설정이 적용되었는지 확인하세요. `--disable-progress`는 선택 사항이지만, 대화형 진행 상황 표시가 콘솔 로그 메시지를 덮어쓸 수 있습니다. 또는 [로깅 가이드(영문)](../../developer/developing.md#logging)에서 설명하는 파일 로그를 사용할 수 있습니다.
 
-모든 logging 옵션(파일 출력, 로그 수준)은 개발 가이드의 [Logging(영문)](../../developer/developing.md#logging) 항목을 참고하세요.
+모든 로깅 옵션(파일 출력, 로그 수준)은 개발 가이드의 [로깅(영문)](../../developer/developing.md#logging) 항목을 참고하세요.
 
 ## 토크나이저: trust_remote_code {#tokenizer-trust_remote_code}
 
@@ -55,7 +55,7 @@ You can avoid this prompt in future by passing the argument `trust_remote_code=T
 
 ### 증상
 
-데이터 생성으로 인해 벤치마크 실행이 느려지거나, 대화가 늦게 로딩되거나, trace 데이터셋을 완전히 불러오지 못했다는 경고가 표시됩니다.
+데이터 생성으로 인해 벤치마크 실행이 느려지거나, 대화가 늦게 로딩되거나, 트레이스 데이터셋을 완전히 불러오지 못했다는 경고가 표시됩니다.
 
 ### 해결 방법
 
@@ -72,7 +72,7 @@ You can avoid this prompt in future by passing the argument `trust_remote_code=T
 --profile kind=concurrent,prefetch=all
 ```
 
-WEKA trace에는 `prefetch=all`을 사용해야 합니다. 각 세션에는 시각 0 또는 그 부근에 시작하는 요청이 있으므로, 실행 중에 데이터를 불러오면 필요한 시각까지 데이터가 준비되지 않아 대화가 늦게 시작됩니다.
+WEKA 트레이스에는 `prefetch=all`을 사용해야 합니다. 각 세션에는 시각 0 또는 그 부근에 시작하는 요청이 있으므로, 실행 중에 데이터를 불러오면 필요한 시각까지 데이터가 준비되지 않아 대화가 늦게 시작됩니다.
 
 ## macOS 작업 프로세스의 비정상 종료(signal 11) {#macos-worker-crash-signal-11}
 

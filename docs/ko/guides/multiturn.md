@@ -1,6 +1,6 @@
 ---
 weight: 1
-source_sha256: !!str "0ae53546dc19bb85f9b81a776e3e699df36371787c385de9decb7b8fa14e11be"
+source_sha256: !!str "193854ed90d019cd5642052bfcc170dfe304acf4c9d2669993c4a99347115f5a"
 ---
 
 # 멀티턴 대화 벤치마킹
@@ -30,7 +30,7 @@ GuideLLM의 멀티턴 벤치마크는 인덱스가 붙은 열로 대화를 표�
 
 예를 들어 3턴 대화의 데이터셋은 다음과 같은 열로 구성할 수 있습니다:
 
-- **prefix**: 시스템 메시지로 사용할 선택적 시스템 프롬프트(첫 번째 턴에 적용)
+- **prefix:** 시스템 메시지로 사용할 선택적 시스템 프롬프트(첫 번째 턴에 적용)
 - **prompt_0**, **output_tokens_count_0**: 첫 번째 턴의 프롬프트와 요청할 출력 토큰 수
 - **prompt_1**, **output_tokens_count_1**: 두 번째 턴의 프롬프트와 요청할 출력 토큰 수
 - **prompt_2**, **output_tokens_count_2**: 세 번째 턴의 프롬프트와 요청할 출력 토큰 수
@@ -45,13 +45,19 @@ GuideLLM의 멀티턴 벤치마크는 인덱스가 붙은 열로 대화를 표�
 
 멀티턴 벤치마크를 실행할 때 GuideLLM은 다음 작업을 수행합니다:
 
-1. **턴 전송**: 첫 번째 턴(prefix + prompt_0)을 모델에 전송하고 응답을 받습니다.
-2. **요청 반환**: 요청과 응답을 하나의 요청으로 묶어 집계기에 저장합니다.
-3. **대화 기록 구성**: 요청과 모델의 응답을 결합합니다.
-4. **다음 턴 전송**: 대화 기록과 함께 다음 턴(prompt_i)을 전송합니다.
-5. **2단계부터 반복**: 지정한 `n`개의 턴을 처리할 때까지 반복합니다.
+1. **턴 전송:** 첫 번째 턴(prefix + prompt_0)을 모델에 전송하고 응답을 받습니다.
+2. **요청과 응답 기록:** 집계기에 해당 요청과 응답을 하나의 요청 기록으로 저장합니다.
+3. **대화 기록 구성:** 요청과 모델의 응답을 결합합니다.
+4. **다음 턴 전송:** 대화 기록과 함께 다음 턴(prompt_i)을 전송합니다.
+5. **2단계부터 반복:** 지정한 `n`개의 턴을 처리할 때까지 반복합니다.
 
 `/v1/chat/completions`에서는 사용자와 어시스턴트 역할이 번갈아 나오는 메시지 배열로 대화 기록을 전달합니다. `/v1/responses`에서는 두 역할이 번갈아 나오는 메시지를 전달하거나 이전 요청의 ID를 전달합니다. `/v1/completions`에서는 대화 기록을 하나의 프롬프트 문자열로 이어 붙입니다.
+
+### 가상 사용자
+
+[사용자 수 프로파일](../getting-started/benchmark.md#users-profile)은 한 세션이 끝날 때까지 대화와 가상 사용자의 연결을 유지합니다. 사용자가 한 턴을 보내면 데이터셋의 `requeue_delay`만큼 기다렸다가 같은 대화의 다음 턴을 보냅니다. 진행 중인 대화가 끝난 뒤에야 새 대화를 시작합니다. `concurrent`와 달리 멀티턴 대화에서 기다리는 동안에도 해당 사용자 슬롯을 다른 요청에 배정하지 않습니다.
+
+대화가 여러 병렬 분기(하위 에이전트 분기)를 포함하면 분기를 실행하는 동안 요청 슬롯을 여러 개 차지할 수 있습니다. 한 작업자의 사용자들은 요청 슬롯을 공유하므로 한 대화가 여러 갈래로 분기하면 다른 사용자의 다음 턴이 늦어질 수 있습니다. 세션마다 사용자 슬롯은 하나지만, 동시에 실행할 수 있는 요청 수는 해당 세션의 대화 그래프에 따라 달라집니다.
 
 자세한 내용은 [요청 형식](#request-formatting)과 [서버 측 대화 기록](#server-side-conversation-history-v1responses-only)을 참고하세요.
 
@@ -252,7 +258,9 @@ prefix content prompt_0 content response to prompt_0 prompt_1 content response t
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/responses,server_history=true \
-  --data kind=synthetic_text,prompt_tokens=200,output_tokens=100,turns=3
+  --data kind=synthetic_text,prompt_tokens=200,output_tokens=100,turns=3 \
+  --profile kind=concurrent,streams=5 \
+  --constraint kind=max_duration,seconds=60
 ```
 
 이 기능을 활성화하면 GuideLLM은 현재 턴의 입력만 전송하고 ID로 이전 응답을 참조합니다. 서버는 내부적으로 전체 대화 컨텍스트를 재구성합니다.
@@ -465,24 +473,26 @@ guidellm run \
 
 ### 5. 여러 데이터셋에 TurnPivot 사용하기
 
-다음은 TurnPivot 전처리기를 사용하여 턴마다 서로 다른 분포를 따르는 합성 데이터셋을 만드는 예제입니다.
+이 예제는 TurnPivot으로 단일 턴 데이터셋 세 개를 3턴 대화로 결합합니다. 각 데이터셋은 한 턴의 프롬프트와 출력 토큰 상한을 제공합니다. 아래 인라인 데이터셋에는 각각 한 행만 들어 있습니다. 일반 프롬프트 열이 있는 JSONL이나 Hugging Face 데이터셋도 같은 방식으로 사용할 수 있습니다.
+
+`turn_pivot`은 열 매핑을 마친 데이터 행에 사용하세요. `synthetic_text` 소스는 이미 구성된 대화 그래프를 생성하며, TurnPivot은 이 그래프들을 더 긴 대화로 합치지 않습니다. 합성 멀티턴 데이터에는 위에서 설명한 `turns` 파라미터를 사용하세요.
 
 **명령어:**
 
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=meta-llama/Llama-3.1-8B-Instruct,request_format=/v1/chat/completions \
-  --profile kind=concurrent,streams=10 \
-  --constraint kind=max_requests,count=150 \
-  --data kind=synthetic_text,prefix_tokens=512,prompt_tokens=128,output_tokens=256 \
-  --data kind=synthetic_text,prompt_tokens=256,prompt_token_stdev=32,output_tokens=128 \
-  --data kind=synthetic_text,prompt_tokens=64,output_tokens=128,output_tokens_stdev=16 \
+  --profile kind=synchronous \
+  --constraint kind=max_requests,count=3 \
+  --data '{"kind":"in_memory_dict_list","data":[{"prompt":"Explain how a solar panel works.","output_tokens_count":256}]}' \
+  --data '{"kind":"in_memory_dict_list","data":[{"prompt":"What affects its efficiency?","output_tokens_count":128}]}' \
+  --data '{"kind":"in_memory_dict_list","data":[{"prompt":"Summarize the key points.","output_tokens_count":64}]}' \
   --data-preprocessor kind=turn_pivot
 ```
 
 **주요 파라미터:**
 
-- `--constraint kind=max_requests,count=150`: 최대 요청 수(요청 150개는 3턴 대화 약 50개에 해당)
+- `--constraint kind=max_requests,count=3`: 세 턴에 대해 최대 세 개의 요청을 허용합니다.
 - `--data`: 데이터셋별로 지정하며, 배열로 한 번에 지정할 수도 있음
 - `--data-preprocessor kind=turn_pivot`: 데이터셋과 턴별 열의 축을 서로 바꿈
 
@@ -497,7 +507,7 @@ guidellm run \
 - `true` — 추론 내용을 `<think>...</think>` 태그로 감쌈(`"<think>{reasoning}</think>"`과 동일)
 - `{reasoning}`이 포함된 형식 문자열 — 추론 내용을 감싸는 형식을 직접 지정
 
-### Think 태그(대부분의 모델)
+### 추론 태그(`<think>`, 대부분의 모델) {#think}
 
 ```bash
 --backend kind=openai_http,target=http://localhost:8000,multiturn_reasoning=true

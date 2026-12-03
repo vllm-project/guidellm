@@ -1,6 +1,6 @@
 ---
 weight: -1
-source_sha256: !!str "27416a0b61194ce69280fa2fcab7b7d07ec16c8617d35e44e449760eb32c0c43"
+source_sha256: !!str "c8778c3b414cd04cdf5a6303e5e71cf1a45f3674ca0fa82a759dcd57345fed0e"
 ---
 
 # 임베딩 벤치마킹 가이드
@@ -26,6 +26,7 @@ vllm serve BAAI/bge-small-en-v1.5 --port 8000
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000/v1,model=BAAI/bge-small-en-v1.5,request_format=/v1/embeddings \
   --data kind=synthetic_text,prompt_tokens=128 \
+  --profile kind=concurrent,streams=4 \
   --constraint kind=max_requests,count=100
 ```
 
@@ -42,6 +43,6 @@ guidellm run \
 
 ## 관련 문서
 
-- [벤치마크 프로파일](../getting-started/benchmark.md#benchmark-profiles-profile) - 모든 프로파일 유형에 대한 자세한 설명
+- [벤치마크 프로파일](../getting-started/benchmark.md#benchmark-profiles) — 각 프로파일 유형에 대한 상세 설명
 - [데이터셋 가이드](datasets.md) - 사용자 지정 데이터셋 생성 및 사용
 - [지표 가이드](metrics.md) - 성능 지표 이해하기

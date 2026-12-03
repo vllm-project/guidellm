@@ -1,5 +1,5 @@
 ---
-source_sha256: !!str "47fb621405c7bef81427fcd7828c704b202cd62ca7f21839a17c79523e4063a5"
+source_sha256: !!str "e4a22de9bac2955bd5d3223b6669c01f35d0a10eb39698500b82172babeea45b"
 ---
 
 # vLLM Python 백엔드 {#vllm-python-backend}
@@ -34,7 +34,7 @@ guidellm run \
   --constraint kind=max_duration,seconds=20
 ```
 
-백엔드 설정의 `vllm_config`로 재정의하지 않으면 장치, 메모리 등의 엔진 동작은 vLLM 기본값을 따릅니다. GPU 없이 실행할 때(예: GPU에 접근할 수 없는 GuideLLM + vLLM 컨테이너)는 `vllm_config`에 `device`를 지정하지 않는 한 백엔드가 자동으로 CPU 장치를 사용합니다. 엔진 설정 옵션은 vLLM의 [엔진 인자](https://docs.vllm.ai/en/stable/configuration/engine_args/)를 참고하세요.
+GuideLLM은 `vllm_config`를 vLLM 엔진 인자로 전달합니다. 사용할 장치는 설치한 vLLM 빌드와 플랫폼 감지 결과에 따라 결정되며, GuideLLM이 CPU로 자동 전환하지는 않습니다. CPU 추론에는 [호환되는 vLLM CPU 설치 환경](https://docs.vllm.ai/en/stable/getting_started/installation/cpu/)이 필요합니다. 기본 GuideLLM + vLLM 컨테이너에서 GPU 접근을 해제하는 것만으로는 CPU 실행이 보장되지 않습니다. 엔진 설정 옵션은 vLLM의 [엔진 인자](https://docs.vllm.ai/en/stable/configuration/engine_args/)를 참고하세요.
 
 ## 요청 형식 및 백엔드 옵션 {#request-format-and-backend-options}
 

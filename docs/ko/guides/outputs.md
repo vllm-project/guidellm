@@ -1,6 +1,6 @@
 ---
 weight: 2
-source_sha256: !!str "56355b3861dc90cbbe1469df6d811a4f430c6b62925dd70ce09405ffab96a27d"
+source_sha256: !!str "f5bce5d91f772a28e1af09995a866f285e6cbc229d684597b970a4ac098e0d6e"
 ---
 
 # 출력 유형
@@ -17,6 +17,8 @@ GuideLLM은 벤치마크 결과를 출력하기 위한 유연한 옵션을 제�
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000 \
   --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=60 \
   --output kind=json \
   --output kind=csv \
   --output kind=html
@@ -26,14 +28,15 @@ guidellm run \
 
 ## 콘솔 출력 {#console-output}
 
-기본적으로 GuideLLM은 벤치마크 결과와 진행 상황을 콘솔에 직접 표시합니다. 콘솔 출력은 별도의 설정 없이 기본으로 활성화됩니다: `--output` 옵션을 명시적으로 지정해도 콘솔 출력은 대체되지 않으며, `--output kind=console`을 지정해도 추가로 달라지는 동작은 없습니다. 콘솔의 진행 상황과 출력은 여러 섹션으로 나뉩니다:
+GuideLLM은 기본적으로 벤치마크 결과와 진행 상황을 콘솔에 표시합니다. `--output`을 명시해도 콘솔 출력은 유지됩니다. `console`도 등록된 출력 형식이지만 최종 보고서는 기본적으로 콘솔에 출력되므로 직접 지정할 필요는 거의 없습니다. 파일 출력을 지정하면 콘솔 표시와 함께 해당 형식의 보고서가 추가됩니다. 콘솔 출력은 아래의 `--disable-console-interactive` 또는 `--disable-console`로 제어할 수 있습니다. 콘솔의 진행 상황 및 결과 표시는 다음 섹션으로 나뉩니다.
 
-1. **초기 설정 진행 상황**: 서버 연결 및 데이터 준비를 포함한 초기 설정의 진행 상황을 표시합니다.
-2. **벤치마크 진행 상황**: 완료된 요청 수와 현재 요청률을 포함한 벤치마크 실행의 진행 상황을 표시합니다.
-3. **최종 결과**: 평균 지연 시간, 처리량 및 기타 주요 지표를 포함한 벤치마크 결과를 요약합니다.
-   1. **벤치마크 메타데이터**: 서버 세부 정보, 데이터 설정 및 프로파일 인자를 포함한 벤치마크 실행 정보를 요약합니다.
-   2. **벤치마크 정보**: 요청 상태, 토큰 수 및 소요 시간을 포함한 각 벤치마크의 전반적인 정보를 제공합니다.
-   3. **벤치마크 통계**: 요청률, 동시 요청 수, 지연 시간 및 토큰 단위 지표와 같은 각 벤치마크의 상세 통계를 표시합니다.
+1. **초기 설정 진행 상황:** 서버 연결 및 데이터 준비를 포함한 초기 설정의 진행 상황을 표시합니다.
+2. **벤치마크 진행 상황:** 완료된 요청 수와 현재 요청률을 포함한 벤치마크 실행의 진행 상황을 표시합니다.
+3. **최종 결과:** 평균 지연 시간, 처리량 및 기타 주요 지표를 포함한 벤치마크 결과를 요약합니다.
+   1. **실행 요약(`Run Summary Info`):** 실행 구성, 측정 시간, 요청 수, 입력·출력 토큰 합계
+   2. **모달리티별 통계(`Modality Statistics`):** 실행에 사용된 텍스트, 이미지, 비디오, 오디오, 도구 호출 데이터의 지표
+   3. **요청 지연 시간 통계(`Request Latency Statistics`):** 요청 지연 시간, TTFT, TTFOT, ITL, TPOT
+   4. **서버 처리량 통계(`Server Throughput Statistics`):** 동시 요청 수, 초당 요청 수, 토큰 처리량. SLO를 설정한 경우 달성률과 유효 처리량도 표시합니다.
 
 ### 콘솔 출력 비활성화
 
@@ -73,7 +76,11 @@ GuideLLM은 벤치마크 결과를 JSON, YAML 및 CSV 등 다양한 형식의 �
 | `html`        | `benchmarks.html` | 처리량과 지연 시간의 차트 및 표를 포함한 독립형 보고서. 오프라인으로 공유할 수 있도록 CSS와 JavaScript가 내장되어 있습니다                   |
 | `plot`        | `benchmarks.png`  | 정적 벤치마크 성능 그래프                                                                                                                    |
 
-PLOT의 경우 `path`의 확장자로 이미지 형식을 선택합니다: PNG, JPG/JPEG, SVG 또는 PDF. 예를 들어, `--output kind=plot,path=benchmarks.pdf`는 PDF를 생성합니다. 경로에 확장자가 없으면 기본값인 `.png`를 사용하며, 지원되지 않는 확장자를 지정하면 오류가 발생합니다. `dpi` 파라미터(기본값 `100`)는 이미지 해상도를 제어합니다. 예를 들어, `--output kind=plot,path=benchmarks.jpg,dpi=72`로 설정할 수 있습니다.
+`plot` 출력은 `path`의 확장자로 이미지 형식을 결정합니다. PNG, JPG/JPEG, SVG, PDF를 지원합니다. 예를 들어 `--output kind=plot,path=benchmarks.pdf`는 PDF를 생성합니다. 확장자를 생략하면 `.png`를 사용하며 지원하지 않는 확장자를 지정하면 오류가 발생합니다. 이미지 해상도는 `dpi`로 조정합니다(기본값 `100`, 예: `--output kind=plot,path=benchmarks.jpg,dpi=72`).
+
+CSV는 통계 및 신뢰 구간에서 실제로 측정된 0을 그대로 기록합니다. 측정값이 없는 상태에 대해서는 통계 열을 생성하지 않습니다.
+
+왕복 지연 시간 분포에는 전송·수신 시각이 기록된 요청만 포함됩니다. 이 시각을 제공하지 않는 백엔드는 JSON에 왕복 시간 관측값이 없는 것으로 표시하며(`count: 0`), CSV에서는 해당 통계와 신뢰 구간을 생략합니다.
 
 ### 파일 출력 설정 {#configuring-file-outputs}
 

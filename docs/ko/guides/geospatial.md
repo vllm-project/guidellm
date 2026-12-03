@@ -1,6 +1,6 @@
 ---
 weight: 0
-source_sha256: !!str "bee11357a8afa610c922cf8dc8bb77564135591d7b4a2941ac5bf69558591ebf"
+source_sha256: !!str "46bb78dec114fc3d748577c1d222a6577ec755b641619f22285e78fa78ff2fec"
 ---
 
 # 지리 공간 모델 벤치마킹
@@ -20,7 +20,7 @@ GuideLLM에서 지리 공간 모델을 벤치마킹할 때는 다음과 같은 �
 
 이 가이드의 예제는 다음 지리 공간 모델로 테스트했습니다:
 
-- **IBM-NASA Prithvi-EO-2.0-300M-TL-Sen1Floods11**: Sentinel-1 데이터로 학습한 홍수 탐지 모델
+- **IBM-NASA Prithvi-EO-2.0-300M-TL-Sen1Floods11:** Sentinel-1 데이터로 학습한 홍수 탐지 모델
 
 ## 설정
 
@@ -33,6 +33,7 @@ guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=ibm-nasa-geospatial/Prithvi-EO-2.0-300M-TL-Sen1Floods11,request_format=/pooling \
   --data kind=json_file,path=flood_detection_dataset.jsonl \
   --data-column-mapper kind=pooling_column_mapper \
+  --profile kind=synchronous \
   --constraint kind=max_requests,count=10 \
   --output kind=json,path=results.json
 ```
@@ -59,13 +60,13 @@ vLLM으로 실행하는 지리 공간 모델은 데이터셋 파일에서 다음
 
 ### 필드 설명
 
-- **prompt**: 요청 데이터를 담는 최상위 객체
-  - **data**: 이미지 정보를 담는 중첩 객체
-    - **data**: 이미지의 URL 또는 Base64로 인코딩한 이미지 데이터(예: GeoTIFF 파일)
-    - **data_format**: 입력 데이터 형식(`"url"` 또는 `"base64"`)
-    - **out_data_format**: 원하는 출력 형식(예: `"b64_json"`)
-    - **indices**: 처리할 밴드 또는 채널의 인덱스 배열(위성 센서에 따라 다름)
-  - **priority**: 요청 스케줄링 우선순위(선택 사항, 기본값: 0)
+- **prompt:** 요청 데이터를 담는 최상위 객체
+  - **data:** 이미지 정보를 담는 중첩 객체
+    - **data:** 이미지의 URL 또는 Base64로 인코딩한 이미지 데이터(예: GeoTIFF 파일)
+    - **data_format:** 입력 데이터 형식(`"url"` 또는 `"base64"`)
+    - **out_data_format:** 원하는 출력 형식(예: `"b64_json"`)
+    - **indices:** 처리할 밴드 또는 채널의 인덱스 배열(위성 센서에 따라 다름)
+  - **priority:** 요청 스케줄링 우선순위(선택 사항, 기본값: 0)
 
 ### 밴드 인덱스
 
@@ -106,6 +107,7 @@ guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=ibm-nasa-geospatial/Prithvi-EO-2.0-300M-TL-Sen1Floods11,request_format=/pooling \
   --data kind=json_file,path=flood_detection_dataset.jsonl \
   --data-column-mapper kind=pooling_column_mapper \
+  --profile kind=synchronous \
   --constraint kind=max_requests,count=100 \
   --output kind=json,path=results.json
 ```
@@ -127,6 +129,7 @@ vllm bench serve \
   --percentile-metrics e2el \
   --metric-percentiles 25,75,99 \
   --num-prompts 10 \
+  --max-concurrency 1 \
   --dataset-path flood_detection_dataset.jsonl
 ```
 
@@ -137,6 +140,7 @@ guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=ibm-nasa-geospatial/Prithvi-EO-2.0-300M-TL-Sen1Floods11,request_format=/pooling \
   --data kind=json_file,path=flood_detection_dataset.jsonl \
   --data-column-mapper kind=pooling_column_mapper \
+  --profile kind=synchronous \
   --constraint kind=max_requests,count=10 \
   --output kind=json,path=results.json
 ```

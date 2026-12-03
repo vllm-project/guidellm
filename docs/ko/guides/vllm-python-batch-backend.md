@@ -1,5 +1,5 @@
 ---
-source_sha256: !!str "046e403229dd94372f3270db867f592c074f19f01a1fbb383d523e9402024b4b"
+source_sha256: !!str "c68b99d5d4adcf263d5c4c00d0dd36ef623798dbfcd1da43f1f4494167a1c7f6"
 ---
 
 # vLLM Python 배치 백엔드 {#vllm-python-batch-backend}
@@ -67,8 +67,8 @@ guidellm run \
 vLLM의 `LLM` 엔진은 `process_startup()` 중에는 로딩되지 않습니다. 엔진 생성 여부는 메인 프로세스(사전 검사)와 스케줄러 작업 프로세스를 구분하는 검사에 따라 결정됩니다:
 
 - **메인 프로세스의 사전 검사** (`resolve_backend`): `validate()`가 메인 프로세스에서 실행되며(`multiprocessing.parent_process()`가 `None`), 모델 가중치를 불러오지 않고 오버헤드가 적은 준비 상태 검사만 수행합니다.
-- **작업 프로세스**: `multiprocessing.parent_process()`에 값이 있으면(`fork`와 `spawn` 작업 프로세스 모두 해당하며, `GUIDELLM__MP_CONTEXT_TYPE` 참고) `validate()`가 `_ensure_engine()`을 호출하여 엔진을 **미리 불러옵니다**. 이를 통해 벤치마크 시간 측정에서 초기 시작 시간을 제외합니다.
-- **추론 시 보조 처리**: 데이터셋에서 요청을 생성할 때 `_ensure_engine()`을 멱등적인 보조 처리로 호출하므로, `validate()`를 건너뛰었더라도 추론이 정상적으로 실행됩니다.
+- **작업 프로세스:** `multiprocessing.parent_process()`가 설정된 경우(`spawn`과 `forkserver` 작업자 모두 해당), `validate()`는 `_ensure_engine()`을 호출해 엔진을 **미리 로드**합니다. 따라서 콜드 스타트 시간은 벤치마크 측정 구간에서 제외됩니다. `fork`는 지원되지 않으며 컨텍스트는 `GUIDELLM__MP_CONTEXT_TYPE`으로 설정합니다.
+- **추론 시 보조 처리:** 데이터셋에서 요청을 생성할 때 `_ensure_engine()`을 멱등적인 보조 처리로 호출하므로, `validate()`를 건너뛰었더라도 추론이 정상적으로 실행됩니다.
 
 ## 관련 문서 {#see-also}
 

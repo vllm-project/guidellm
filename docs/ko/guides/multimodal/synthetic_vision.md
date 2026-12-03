@@ -1,6 +1,6 @@
 ---
 weight: 40
-source_sha256: !!str "485e84d06ac83f55deb318e0fe735d74013ab78ce89bcf2b8bce41e45ab8a8c6"
+source_sha256: !!str "e74f9264bebad302f66d8412b8eda5b25b5d69b0317b887dcf1e70822e129581"
 ---
 
 # 합성 시각 데이터
@@ -28,6 +28,8 @@ pip install guidellm[vision]
 ```bash
 guidellm run \
   --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile "kind=concurrent,streams=4" \
+  --constraint kind=max_duration,seconds=60 \
   --data "kind=synthetic_text,prompt_tokens=200" \
   --data "kind=synthetic_image,resolution=720p,output_tokens=64"
 ```
@@ -37,6 +39,8 @@ guidellm run \
 ```bash
 guidellm run \
   --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile "kind=concurrent,streams=4" \
+  --constraint kind=max_duration,seconds=60 \
   --data "kind=synthetic_text,prompt_tokens=200" \
   --data "kind=synthetic_image,width=1280,height=720,format=jpeg,images_per_request=2,output_tokens=64"
 ```
@@ -46,7 +50,7 @@ guidellm run \
 - `width`: 생성할 이미지의 너비(픽셀)입니다.
 - `height`: 생성할 이미지의 높이(픽셀)입니다.
 - `resolution`: `height`를 `480p`, `720p`, `1080p` 등 정해진 이름으로 지정하는 단축 표기입니다. `aspect_ratio`와 함께 사용하여 `width`를 계산합니다.
-- `aspect_ratio`: `width`, `height`, `resolution` 중 하나만 지정했을 때 나머지 치수를 계산하는 데 사용하는 가로세로 비율입니다. `16:9` 또는 `4:3`와 같이 지정합니다.
+- `aspect_ratio`: `width`, `height`, `resolution` 중 하나만 지정했을 때 나머지 치수를 계산하는 데 사용하는 가로세로 비율입니다. `16:9` 또는 `4:3`과 같이 지정합니다.
 - `format`: 이미지 인코딩 형식입니다. `jpeg`(기본값) 또는 `png`를 사용합니다.
 - `jpeg_quality`: `format=jpeg`일 때의 JPEG 품질 계수(1~100)입니다. 기본값은 85입니다.
 - `content`: 데이터셋의 각 행에서 생성할 이미지의 내용입니다. `gradient`(기본값)는 행별 시드로 그라데이션을 생성하여 실제 사진과 비슷한 압축률을 얻습니다. `noise`는 균등 분포에서 무작위로 픽셀을 생성하여 전송 크기가 가장 큰 경우를 재현합니다. `solid`와 `checkerboard`는 전처리기 캐시가 성능에 미치는 영향을 비교할 때 유용합니다.
@@ -65,6 +69,8 @@ guidellm run \
 ```bash
 guidellm run \
   --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile "kind=concurrent,streams=4" \
+  --constraint kind=max_duration,seconds=60 \
   --data "kind=synthetic_text,prompt_tokens=64" \
   --data "kind=synthetic_video,width=854,height=480,frames=6,fps=1,output_tokens=128"
 ```
@@ -74,6 +80,8 @@ h264의 목표 비트 전송률을 지정하고 720p 프레임 12개로 구성�
 ```bash
 guidellm run \
   --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile "kind=concurrent,streams=4" \
+  --constraint kind=max_duration,seconds=60 \
   --data "kind=synthetic_text,prompt_tokens=64" \
   --data "kind=synthetic_video,width=1280,height=720,frames=12,fps=3,video_bitrate=2M,output_tokens=128"
 ```

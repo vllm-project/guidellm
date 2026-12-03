@@ -1,5 +1,5 @@
 ---
-source_sha256: !!str "d2531d2fe99d6fce9387c5c51758a02170864469670fbe2bd75bd5203e85d42f"
+source_sha256: !!str "cef6eeabc6d65ff7f4478177145dbba21b2eec3d04970c0ae1f3bd316065cab5"
 ---
 
 # 이미지 벤치마킹
@@ -55,53 +55,44 @@ GuideLLM은 여러 방식으로 이미지 데이터를 불러올 수 있습니�
 --data-column-mapper '{"kind":"generative_column_mapper","column_mappings": {"1.image_column": "photo"}}'
 ```
 
-### 요청 형식
+### 미디어 인코딩 및 요청 옵션
 
-지원되는 각 엔드포인트에서 요청 포매터는 이미지 데이터를 인코딩하고 요청 페이로드를 구성합니다. 기본 설정을 그대로 사용하거나 필요에 따라 변경할 수 있습니다. 다음 이미지 요청 옵션을 `--request-formatter-kwargs` 인자에 JSON 문자열로 전달하세요.
-
-#### "encode_kwargs"
-
-이미지 인코더에 전달하는 인자 딕셔너리입니다. 요청에 이미지를 포함하기 전에 이미지 데이터를 어떻게 전처리할지 지정합니다.
-
-**중첩 구조 사용 시 참고 사항:**
-
-- **Chat Completions**(`chat_completions`)의 경우 이미지 인자는 `encode_kwargs` 안의 `image` 키 아래에 지정해야 합니다.
-
-지원되는 인자는 다음과 같습니다:
-
-- "max_size": 이미지에서 가장 긴 변의 최대 길이(픽셀)입니다. 가로세로 비율을 유지하면서 큰 이미지를 축소할 때 유용합니다.
-- "max_width": 이미지의 최대 너비(픽셀)입니다. 높이도 함께 지정하지 않으면 가로세로 비율을 유지합니다.
-- "max_height": 이미지의 최대 높이(픽셀)입니다. 너비도 함께 지정하지 않으면 가로세로 비율을 유지합니다.
-- "width": 이미지 너비를 지정한 픽셀 수로 조정합니다.
-- "height": 이미지 높이를 지정한 픽셀 수로 조정합니다.
-- "encode_type": 요청에 이미지를 포함하는 방식입니다.
-  - "base64"(기본값): URL이면 이미지를 다운로드하고, 파일이면 이미지를 읽습니다. 크기 조정 등의 처리를 마친 뒤 Base64 문자열로 인코딩합니다.
-  - "url": 요청에 이미지 URL을 직접 전달합니다. 추론 서버에서 해당 URL에 접근할 수 있어야 하며, 크기 조정 옵션은 사용할 수 없습니다.
-
-**예제:**
-
-**Chat Completions**에서 이미지의 가장 긴 변을 최대 512픽셀로 제한하려면 다음과 같이 설정하세요:
+기본 데이터 파이프라인의 `encode_media` 전처리기가 이미지를 인코딩합니다. 요청에 이미지를 넣기 전 적용할 설정은 `image_kwargs`로 전달합니다. 예를 들어 가장 긴 변을 512픽셀로 제한하려면 다음과 같이 지정하세요.
 
 ```bash
---request-formatter-kwargs '{"encode_kwargs": {"image": {"max_size": 512}}}'
+guidellm run \
+  --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile kind=synchronous \
+  --data '{"kind":"huggingface","source":"lmms-lab/MMBench_EN","load_kwargs":{"split":"test"}}' \
+  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"image_column":"image"}}' \
+  --data-preprocessor kind=encode_media,image_kwargs.max_size=512
 ```
 
-#### "extras"
-
-요청에 직접 포함할 추가 인자 딕셔너리입니다. extras에서 추가 인자를 포함할 위치를 지정할 수 있습니다:
-
-- "headers": 요청 헤더에 포함
-- "params" / "body": 요청 파라미터 또는 본문에 포함
-
-예를 들어 특정 시스템 프롬프트나 다른 요청 본문 파라미터를 지정하려면 다음과 같이 설정하세요:
+JSON으로도 같은 설정을 전달할 수 있습니다.
 
 ```bash
---request-formatter-kwargs '{"extras": {"body": {"temperature": 0.7}}}'
+--data-preprocessor '{"kind":"encode_media","image_kwargs":{"max_size":512}}'
 ```
 
-#### "stream"
+`image_kwargs`에서 지원하는 옵션은 다음과 같습니다.
 
-백엔드가 지원하는 경우 불리언 값으로 응답 스트리밍을 활성화하거나 비활성화할 수 있습니다. 기본값은 활성화입니다. 비활성화하려면 백엔드 설정에 `stream=false`를 전달하세요:
+- `max_size`: 이미지에서 가장 긴 변의 최대 길이(픽셀)입니다.
+- `max_width` / `max_height`: 가로세로 비율을 유지하면서 제한할 최대 너비 또는 높이(픽셀)입니다.
+- `width` / `height`: 너비 또는 높이를 지정한 픽셀 수로 고정합니다.
+- `encode_type`: 기본값인 `base64`는 URL에서 이미지를 내려받아 바이트를 인코딩합니다. `url`은 URL을 그대로 전송합니다. `encode_type=url`에서는 크기 조정 옵션을 사용할 수 없습니다.
+
+> [!WARNING]\
+> `--data-preprocessor`를 하나라도 지정하면 열 매퍼를 제외한 기본 전처리기가 교체됩니다. 실행에 필요한 전처리기를 모두 명시하세요(예: `--data-preprocessor kind=encode_media,image_kwargs.max_size=512`).
+
+요청 본문의 파라미터와 헤더는 백엔드의 `extras` 필드에서 설정합니다. 예를 들어 요청 본문의 `temperature`는 다음과 같이 지정하세요.
+
+```bash
+--backend '{"kind":"openai_http","target":"http://localhost:8000","extras":{"body":{"temperature":0.7}}}'
+```
+
+`extras`는 `body`, `content`, `headers`, `params`, `files` 필드를 지원합니다. [구조화된 채팅 콘텐츠 페이로드](../backends.md#structured-chat-content-payloads)를 참고하세요.
+
+백엔드가 지원하는 경우 백엔드 설정에 `stream=false`를 전달해 스트리밍 응답을 끌 수 있습니다.
 
 ```bash
 --backend kind=openai_http,target=http://localhost:8000,stream=false
@@ -113,27 +104,27 @@ GuideLLM은 요청의 전체 처리 과정에서 지표를 수집하여 `Generat
 
 ### 출력 파일
 
-- **`benchmarks.json`**: 스케줄러의 시간 정보, 요청 분포, 텍스트와 이미지에 대한 상세 지표 요약을 포함하는 전체 통계 객체를 계층 구조로 저장합니다.
-- **`benchmarks.csv`**: 벤치마크별로 처리량, 지연 시간 및 입출력 지표를 한 행에 요약하여 저장합니다. 개별 요청의 상세 데이터는 포함하지 않습니다.
-- **`benchmarks.html`**: 성능을 시각적으로 요약한 보고서입니다.
+- **`benchmarks.json`:** 스케줄러의 시간 정보, 요청 분포, 텍스트와 이미지에 대한 상세 지표 요약을 포함하는 전체 통계 객체를 계층 구조로 저장합니다.
+- **`benchmarks.csv`:** 벤치마크마다 한 행에 요약 지표와 분포를 담습니다. 전략을 비교하거나 결과를 공유할 때 유용합니다.
+- **`benchmarks.html`:** 성능을 시각적으로 요약한 선택적 보고서입니다. `--output kind=html`을 지정하면 생성됩니다.
 
 ### 수집되는 지표
 
 이미지 벤치마크에서는 지연 시간, 첫 토큰 생성까지 걸리는 시간(TTFT), 토큰 간 지연 시간(ITL) 등 일반적인 성능 지표와 함께 입력과 출력에 대해 다음 사용량 지표를 추적합니다:
 
-- **이미지 수**: 처리한 이미지의 수입니다.
-- **이미지 픽셀 수**: 전체 픽셀 수입니다.
-- **이미지 바이트 수**: 이미지 페이로드의 크기(바이트)입니다.
-- **이미지 토큰 수**: 확인할 수 있는 경우 이미지를 표현하는 데 사용한 토큰 수입니다.
-- **텍스트 지표**: 프롬프트와 응답의 토큰 수, 단어 수 및 문자 수도 추적합니다.
+- **이미지 수:** 처리한 이미지의 수입니다.
+- **이미지 픽셀 수:** 전체 픽셀 수입니다.
+- **이미지 바이트 수:** 이미지 페이로드의 크기(바이트)입니다.
+- **이미지 토큰 수:** 확인할 수 있는 경우 이미지를 표현하는 데 사용한 토큰 수입니다.
+- **텍스트 지표:** 프롬프트와 응답의 토큰 수, 단어 수 및 문자 수도 추적합니다.
 
 ### 통계 분석
 
 GuideLLM은 위의 각 지표에 대해 다음 통계를 계산합니다:
 
-- **측정값**: 평균, 중앙값, P95, P99, 최솟값 및 최댓값입니다.
-- **처리율**: 초당 처리량입니다(예: `image_pixels/sec`).
-- **동시 처리 수**: 동시에 처리 중인 작업의 수를 나타냅니다.
+- **측정값:** 평균, 중앙값, P95, P99, 최솟값 및 최댓값입니다.
+- **처리율:** 초당 처리량입니다(예: `image_pixels/sec`).
+- **동시 처리 수:** 동시에 처리 중인 작업의 수를 나타냅니다.
 
 이 통계는 `StatusDistributionSummary` 구조를 사용하여 성공한 요청, 완료되지 않은 요청, 오류가 발생한 요청을 구분하여 추적합니다.
 
@@ -188,7 +179,6 @@ guidellm run \
 ✔ Benchmarking complete, generated 1 benchmark(s)
 …   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
 …   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-…   html    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.html
 ```
 
 ### 2. 이미지 설명 생성
@@ -238,5 +228,4 @@ guidellm run \
 ✔ Benchmarking complete, generated 1 benchmark(s)
 …   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
 …   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-…   html    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.html
 ```
