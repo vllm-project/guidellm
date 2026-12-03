@@ -860,17 +860,33 @@ class TestDeriveRequeueDelays:
 
     @pytest.mark.sanity
     def test_explicit_delay_is_preserved(self):
-        """Explicit columns and settings win over derived values.
+        """An explicit requeue_delay column wins over a derived value.
 
         ## WRITTEN BY AI ##
         """
         graph = _graph_with_parent_chain([0.0, 5.0], [1.0, 1.0])
         graph.turns[0].columns["requeue_delay_column"] = [99.0]
-        graph.turns[1].settings = RequestSettings(requeue_delay=42.0)
 
         derive_requeue_delays(graph)
 
         assert graph.turns[0].columns["requeue_delay_column"] == [99.0]
+        assert "requeue_delay_column" not in graph.turns[1].columns
+
+    @pytest.mark.sanity
+    def test_explicit_parent_settings_delay_is_preserved(self):
+        """An explicit parent requeue_delay setting wins over a derived value.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = _graph_with_parent_chain([0.0, 5.0], [1.0, 1.0])
+        graph.turns[0].settings = RequestSettings(requeue_delay=42.0)
+
+        derive_requeue_delays(graph)
+
+        parent_settings = graph.turns[0].settings
+        assert parent_settings is not None
+        assert "requeue_delay_column" not in graph.turns[0].columns
+        assert parent_settings.requeue_delay == pytest.approx(42.0)
         assert "requeue_delay_column" not in graph.turns[1].columns
 
     @pytest.mark.sanity
