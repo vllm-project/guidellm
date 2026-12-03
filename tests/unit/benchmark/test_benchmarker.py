@@ -312,3 +312,57 @@ async def test_prefetching_stops_when_benchmark_task_is_cancelled(monkeypatch):
 
     assert prefetch_done.wait(timeout=2)
     assert progress.on_requests_prefetched.call_count == 1
+
+
+@pytest.mark.sanity
+@pytest.mark.asyncio
+async def test_output_tokens_are_counted_after_requests_and_before_compile(
+    monkeypatch,
+):
+    """Count missing output tokens once the scheduler finishes, so the result
+    drain never waits on a tokenizer, and before the benchmark is compiled.
+
+    ## WRITTEN BY AI ##
+    """
+    events: list[str] = []
+    strategy = Mock()
+    strategy.prefetch_count.return_value = 0
+
+    def strategies():
+        yield strategy, {}
+
+    profile = Mock(completed_strategies=[])
+    profile.strategies_generator.side_effect = strategies
+    monkeypatch.setattr(module.InfoMixin, "extract_from_obj", lambda _: {})
+    monkeypatch.setattr(module, "BenchmarkConfig", Mock())
+
+    async def schedule(**kwargs):
+        yield Mock(), None, None, Mock()
+        yield Mock(), None, None, Mock()
+
+    monkeypatch.setattr(module, "Scheduler", Mock(return_value=Mock(run=schedule)))
+    accumulator = Mock()
+    accumulator.update_estimate.side_effect = lambda *args: events.append("update")
+    accumulator.count_missing_output_tokens.side_effect = lambda _: events.append(
+        "count"
+    )
+    benchmark_class = Mock()
+    benchmark_class.compile.side_effect = lambda **_: events.append("compile")
+    count_output_tokens = Mock()
+
+    async for _ in module.Benchmarker().run(
+        accumulator_class=Mock(return_value=accumulator),
+        benchmark_class=benchmark_class,
+        requests=[],
+        backend=Mock(),
+        profile=profile,
+        environment=Mock(),
+        warmup=Mock(),
+        cooldown=Mock(),
+        progress=Mock(spec=BenchmarkerProgress),
+        count_output_tokens=count_output_tokens,
+    ):
+        pass
+
+    accumulator.count_missing_output_tokens.assert_called_once_with(count_output_tokens)
+    assert events == ["update", "update", "count", "compile"]

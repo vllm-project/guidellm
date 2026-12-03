@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from guidellm.benchmark.schemas.base import BenchmarkAccumulator, BenchmarkConfig
 from guidellm.scheduler import SchedulerState
@@ -617,6 +617,7 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             "Whether to clear outputs for non-sampled requests while keeping args"
         ),
     )
+    _uncounted_outputs: list[tuple[int, str]] = PrivateAttr(default_factory=list)
 
     def get_sampled(self) -> list[GenerativeRequestStats]:
         """
@@ -703,6 +704,10 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
 
         current_index = len(self.requests_stats)
         self.requests_stats.append(stats)
+        if response is not None and response.output_metrics.text_tokens is None:
+            text = (response.reasoning_text or "") + (response.text or "")
+            if text:
+                self._uncounted_outputs.append((current_index, text))
 
         if self.sample_size is None:
             # Keeping all requests, don't need to sample
@@ -732,6 +737,25 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             self.samples[replace_index] = current_index
 
         return stats
+
+    def count_missing_output_tokens(
+        self, count_tokens: Callable[[str], int | None]
+    ) -> None:
+        """
+        Fill in output token counts for responses that arrived without usage.
+
+        Run once after the requests finish and before compiling: the text of each
+        such response is kept from accumulation, so sampling does not lose it.
+
+        :param count_tokens: Returns the token count of a text, or None when no
+            count is possible, in which case the remaining stats are left as they are
+        """
+        for index, text in self._uncounted_outputs:
+            tokens = count_tokens(text)
+            if tokens is None:
+                break
+            self.requests_stats[index].output_metrics.text_tokens = tokens
+        self._uncounted_outputs.clear()
 
     def clear_stats_data(self, stats: GenerativeRequestStats | int):
         if isinstance(stats, int):
@@ -906,3 +930,15 @@ class GenerativeBenchmarkAccumulator(
         metrics_accumulator.update_estimate(stats, duration)
         self.total_metrics.update_estimate(stats, duration)
         self.scheduler_metrics.update_estimate(scheduler_state, stats)
+
+    def count_missing_output_tokens(
+        self, count_tokens: Callable[[str], int | None]
+    ) -> None:
+        """
+        Fill in output token counts for responses that arrived without usage.
+
+        :param count_tokens: Returns the token count of a text, or None when no
+            count is possible
+        """
+        for requests in (self.completed, self.incomplete, self.errored):
+            requests.count_missing_output_tokens(count_tokens)

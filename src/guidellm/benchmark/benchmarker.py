@@ -14,7 +14,7 @@ import asyncio
 import threading
 import uuid
 from abc import ABC
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Generic
 
 from guidellm.benchmark.profiles import Profile
@@ -79,6 +79,7 @@ class Benchmarker(
         confidence: float | None = 0.95,
         warnings: list[WarningRuleArgs] | None = None,
         collectors: CollectorProcess | None = None,
+        count_output_tokens: Callable[[str], int | None] | None = None,
     ) -> AsyncIterator[BenchmarkT]:
         """
         Execute benchmark runs across scheduling strategies in the profile.
@@ -104,6 +105,9 @@ class Benchmarker(
         :param warnings: Post-benchmark warning checks. None uses the defaults.
         :param collectors: Started collector process, told when each benchmark
             starts and stops, whose results are added to each benchmark
+        :param count_output_tokens: Optional token counter for the output text of
+            responses that arrived without usage, applied after each benchmark's
+            requests finish and before it is compiled
         :yield: Compiled benchmark result for each strategy execution
         :raises Exception: If benchmark execution or compilation fails
         """
@@ -196,6 +200,11 @@ class Benchmarker(
                 finally:
                     if collectors:
                         await collectors.benchmark_stopped()
+
+                if count_output_tokens is not None:
+                    await asyncio.to_thread(
+                        accumulator.count_missing_output_tokens, count_output_tokens
+                    )
 
                 await progress.on_benchmark_compile()
 

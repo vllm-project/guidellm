@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from guidellm.benchmark.schemas.accumulator import GenerativeRequestsAccumulator
 from guidellm.schemas import (
+    GenerationRequest,
+    GenerationResponse,
     GenerativeRequestStats,
     RequestInfo,
     UsageMetrics,
@@ -222,3 +226,100 @@ class TestGetWithinRange:
         in_range = acc.get_within_range(10.0, 20.0, closed=True)
 
         assert [stats.request_id for stats in in_range] == ["inside"]
+
+
+def _record(
+    acc: GenerativeRequestsAccumulator,
+    request_id: str,
+    usage_tokens: int | None,
+    target_tokens: int = 30,
+) -> None:
+    """Record one completed response whose request targets ``target_tokens``."""
+    request = GenerationRequest(
+        request_id=request_id, output_metrics=UsageMetrics(text_tokens=target_tokens)
+    )
+    info = RequestInfo(request_id=request_id, status="completed")
+    info.timings.request_start = 0.0
+    info.timings.request_end = 1.0
+    info.timings.resolve_end = 1.0
+    response = GenerationResponse(
+        request_id=request_id,
+        request_args=None,
+        text="three four",
+        reasoning_text="one two ",
+        output_metrics=UsageMetrics(text_tokens=usage_tokens),
+    )
+    acc.update_estimate(response, request, info, prefer_response_metrics=True)
+
+
+def _count_words(text: str) -> int:
+    return len(text.split())
+
+
+class TestCountMissingOutputTokens:
+    """
+    Tests for GenerativeRequestsAccumulator.count_missing_output_tokens.
+
+    ## WRITTEN BY AI ##
+    """
+
+    @pytest.mark.sanity
+    def test_counts_text_instead_of_target_when_usage_missing(self):
+        """
+        Without usage the stats start at the request target; counting replaces
+        it with the token count of the reasoning and response text.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator()
+        _record(acc, "req-1", usage_tokens=None)
+        assert acc.requests_stats[0].output_tokens == 30
+
+        acc.count_missing_output_tokens(_count_words)
+
+        assert acc.requests_stats[0].output_tokens == 4
+
+    @pytest.mark.sanity
+    def test_counts_after_sampling_cleared_the_output(self):
+        """
+        The text is kept for counting even when sampling clears the output.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator(sample_size=0)
+        _record(acc, "req-1", usage_tokens=None)
+        assert acc.requests_stats[0].output is None
+
+        acc.count_missing_output_tokens(_count_words)
+
+        assert acc.requests_stats[0].output_tokens == 4
+
+    @pytest.mark.sanity
+    def test_server_usage_is_left_alone(self):
+        """
+        Responses that report usage are neither stored nor recounted.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator()
+        _record(acc, "req-1", usage_tokens=7)
+        counter = Mock(side_effect=_count_words)
+
+        acc.count_missing_output_tokens(counter)
+
+        counter.assert_not_called()
+        assert acc.requests_stats[0].output_tokens == 7
+
+    @pytest.mark.sanity
+    def test_unavailable_count_keeps_previous_behavior(self):
+        """
+        A counter that cannot count leaves the request target in place.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator()
+        _record(acc, "req-1", usage_tokens=None)
+
+        acc.count_missing_output_tokens(lambda _: None)
+
+        assert acc.requests_stats[0].output_tokens == 30
