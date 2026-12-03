@@ -17,13 +17,20 @@ from guidellm.benchmark.outputs.html import (
     build_report_view,
     render_html_report,
 )
+from guidellm.benchmark.schemas import GenerativeAudioMetricsSummary
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.scheduler import (
     AsyncConstantStrategy,
     ConcurrentStrategy,
     ThroughputStrategy,
 )
-from guidellm.schemas import DistributionSummary
+from guidellm.schemas import (
+    DistributionSummary,
+    GenerativeRequestStats,
+    RequestInfo,
+    RequestTimings,
+    UsageMetrics,
+)
 from guidellm.schemas.benchmark import BenchmarkOutputArgs
 from tests.unit.benchmark.html_report_fixtures import (
     make_benchmark as _make_benchmark,
@@ -37,6 +44,56 @@ from tests.unit.benchmark.html_report_fixtures import (
 from tests.unit.benchmark.html_report_fixtures import (
     report as _report,
 )
+
+
+def test_audio_html_report_exposes_quality_metrics_and_zero_values():
+    """Render audio quality distributions, retaining a measured zero value.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    stats = GenerativeRequestStats(
+        request_id="audio-report",
+        info=RequestInfo(
+            request_id="audio-report",
+            status="completed",
+            timings=RequestTimings(request_start=1, request_end=2, resolve_end=2),
+        ),
+        input_metrics=UsageMetrics(),
+        output_metrics=UsageMetrics(
+            audio_tokens=7,
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+            audio_ttfp_ms=100,
+            audio_rtf=0.5,
+            audio_underrun_seconds=0,
+            audio_continuity_ok=0,
+        ),
+    )
+    benchmark = _make_benchmark(strategy=ConcurrentStrategy(streams=1), rps=1, tps=0)
+    benchmark.metrics.audio = GenerativeAudioMetricsSummary.compile([stats], [], [])
+    benchmark.metrics.audio.audio_throughput = 0.01
+    benchmark.metrics.audio.aggregate_rtf = 0.5
+
+    view = build_report_view(_report(benchmark))
+    audio_view = view["details"]["modality_sections"]["audio"]
+    frame_metric = next(
+        metric for metric in audio_view["metrics"] if metric["key"] == "samples"
+    )
+    assert frame_metric["label"] == "Frames"
+    assert frame_metric["rows"][0]["output_mean"] == 2400
+    summary_row = audio_view["summary_rows"][0]
+    assert summary_row["generated_audio_s"] == pytest.approx(0.1)
+    assert summary_row["audio_throughput"] == pytest.approx(0.01)
+    assert summary_row["aggregate_rtf"] == pytest.approx(0.5)
+
+    html = render_html_report(view)
+
+    assert "Frames" in html
+    assert "TTFP (ms)" in html
+    assert "Underrun (seconds)" in html
+    assert "Continuity OK rate (0-1)" in html
 
 
 @pytest.mark.smoke

@@ -71,9 +71,13 @@ _MODALITY_GROUPS: dict[str, list[tuple[str, str]]] = {
     ],
     "audio": [
         ("tokens", "Tokens"),
-        ("samples", "Samples"),
+        ("samples", "Frames"),
         ("seconds", "Seconds"),
         ("bytes", "Bytes"),
+        ("ttfp_ms", "TTFP (ms)"),
+        ("rtf", "RTF"),
+        ("underrun_seconds", "Underrun (seconds)"),
+        ("continuity_ok_rate", "Continuity OK rate (0-1)"),
     ],
     "tool_call": [
         ("tokens", "Tokens"),
@@ -570,7 +574,7 @@ def _build_details(
                 output_mean = output_stats.get("mean")
                 output_p95 = output_stats.get("p95")
                 if all(
-                    value in (None, 0)
+                    value is None or (value == 0 and modality != "audio")
                     for value in (input_mean, input_p95, output_mean, output_p95)
                 ):
                     continue
@@ -596,6 +600,8 @@ def _build_details(
                 "label": modality.replace("_", " ").title(),
                 "metrics": metrics_out,
             }
+
+    _add_audio_summary_section(benchmarks, runs, modality_sections)
 
     return {
         "show_ttfot": show_ttfot,
@@ -635,6 +641,64 @@ def _build_details(
         else [],
         "benchmark_count": len(benchmarks),
     }
+
+
+def _add_audio_summary_section(
+    benchmarks: Sequence[GenerativeBenchmark],
+    runs: Sequence[dict[str, Any]],
+    modality_sections: dict[str, dict[str, Any]],
+) -> None:
+    """Add benchmark-level audio summary rows to the audio modality section.
+
+    :param benchmarks: Benchmark results whose audio summaries are reported.
+    :param runs: Corresponding HTML run rows, used to label each benchmark.
+    :param modality_sections: Modality sections to update with audio summary rows.
+    :return: None.
+    :raises AttributeError: If a benchmark lacks its expected metrics or duration.
+    """
+    audio_summary_rows: list[dict[str, Any]] = []
+
+    for index, benchmark in enumerate(benchmarks):
+        audio = benchmark.metrics.audio
+
+        successful_output_seconds = None
+        if audio.seconds is not None and audio.seconds.output is not None:
+            successful_output_seconds = audio.seconds.output.successful
+
+        generated_audio_s = (
+            successful_output_seconds.total_sum
+            if successful_output_seconds is not None
+            and successful_output_seconds.count > 0
+            else None
+        )
+
+        if not any(
+            value is not None
+            for value in (
+                generated_audio_s,
+                audio.audio_throughput,
+                audio.aggregate_rtf,
+            )
+        ):
+            continue
+
+        run = runs[index] if index < len(runs) else {}
+        audio_summary_rows.append(
+            {
+                "strategy": run.get("label") or run.get("strategy"),
+                "generated_audio_s": generated_audio_s,
+                "measurement_duration_s": benchmark.duration,
+                "audio_throughput": audio.audio_throughput,
+                "aggregate_rtf": audio.aggregate_rtf,
+            }
+        )
+
+    if audio_summary_rows:
+        audio_section = modality_sections.setdefault(
+            "audio",
+            {"label": "Audio", "metrics": []},
+        )
+        audio_section["summary_rows"] = audio_summary_rows
 
 
 # Main conversation chain uses null / "default"; anything else is a sub-agent.
@@ -949,7 +1013,7 @@ def _select_video_metric(
             return None
 
 
-def _select_audio_metric(
+def _select_audio_metric(  # noqa: PLR0911
     modality: GenerativeAudioMetricsSummary,
     attr: str,
 ) -> GenerativeMetricsSummary | None:
@@ -962,6 +1026,14 @@ def _select_audio_metric(
             return modality.seconds
         case "bytes":
             return modality.bytes
+        case "ttfp_ms":
+            return modality.ttfp_ms
+        case "rtf":
+            return modality.rtf
+        case "underrun_seconds":
+            return modality.underrun_seconds
+        case "continuity_ok_rate":
+            return modality.continuity_ok_rate
         case _:
             return None
 

@@ -5,11 +5,14 @@ tables appear when all expected tool call requests errored.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 
 from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
 from guidellm.benchmark.schemas.base import BenchmarkConfig
 from guidellm.benchmark.schemas.metrics import (
+    GenerativeAudioMetricsSummary,
     GenerativeMetrics,
     GenerativeMetricsSummary,
     GenerativeToolCallMetricsSummary,
@@ -28,6 +31,50 @@ from guidellm.schemas import (
     UsageMetrics,
 )
 from guidellm.schemas.benchmark import GoodputSLO
+
+
+@pytest.mark.smoke
+def test_audio_metrics_summary_preserves_measurements_and_zero_quality_values():
+    """Aggregate audio metrics, including a measured zero underrun and failure.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    stats = GenerativeRequestStats(
+        request_id="audio-summary",
+        info=RequestInfo(
+            request_id="audio-summary",
+            status="completed",
+            timings=RequestTimings(
+                request_start=1,
+                request_end=2,
+                resolve_end=2,
+                first_audio_iteration=1.1,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_tokens=5),
+        output_metrics=UsageMetrics(
+            audio_tokens=7,
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+            audio_ttfp_ms=100,
+            audio_rtf=0.5,
+            audio_underrun_seconds=0,
+            audio_continuity_ok=0,
+        ),
+    )
+
+    summary = GenerativeAudioMetricsSummary.compile([stats], [], [])
+
+    assert summary.tokens.output.successful.mean == 7
+    assert summary.samples.output.successful.mean == 2400
+    assert summary.seconds.output.successful.mean == pytest.approx(0.1)
+    assert summary.bytes.output.successful.mean == 4800
+    assert summary.ttfp_ms.output.successful.mean == 100
+    assert summary.rtf.output.successful.mean == pytest.approx(0.5)
+    assert summary.underrun_seconds.output.successful.mean == 0
+    assert summary.continuity_ok_rate.output.successful.mean == 0
 
 
 def _make_errored_tool_call_stats(request_id: str) -> GenerativeRequestStats:
@@ -346,6 +393,72 @@ def _make_accumulator(
 
 
 @pytest.mark.regression
+def test_compile_skips_missing_token_and_ttft_values_but_preserves_zero():
+    """Skip missing metrics while retaining measured zero values.
+
+    :return: None.
+    :raises AssertionError: If missing values are included or measured zeroes
+        are omitted.
+    ## WRITTEN BY AI ##
+    """
+    missing = GenerativeRequestStats(
+        request_id="missing-usage",
+        info=RequestInfo(
+            request_id="missing-usage",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(
+            text_words=3,
+            text_characters=13,
+        ),
+        output_metrics=UsageMetrics(
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+        ),
+    )
+    measured_zero = GenerativeRequestStats(
+        request_id="measured-zero",
+        info=RequestInfo(
+            request_id="measured-zero",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_start=10.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(text_tokens=0),
+        output_metrics=UsageMetrics(text_tokens=0),
+    )
+
+    metrics = GenerativeMetrics.compile(
+        _make_accumulator(
+            [missing, measured_zero],
+            start_time=9.0,
+            end_time=12.0,
+        )
+    )
+
+    for distribution in (
+        metrics.prompt_token_count,
+        metrics.output_token_count,
+        metrics.total_token_count,
+        metrics.time_to_first_token_ms,
+    ):
+        assert distribution.successful.count == 1
+        assert distribution.successful.mean == 0.0
+
+
+@pytest.mark.regression
 def test_compile_filters_token_and_ttft_events_to_measurement_window():
     """
     Token rates and TTFT include only events that overlap the measurement window.
@@ -453,6 +566,162 @@ def test_compile_filters_ttfot_by_first_output_token_event():
 
     assert metrics.time_to_first_token_ms.successful.count == 2
     assert metrics.time_to_first_output_token_ms.successful.count == 1
+
+
+def _make_audio_metric_request(
+    request_id: str,
+    *,
+    output_seconds: float | None,
+    output_rtf: float | None,
+    input_seconds: float | None = 0.0,
+    status: Literal["completed", "errored", "cancelled"] = "completed",
+    request_start: float | None = 100.1,
+    request_end: float | None = 100.5,
+) -> GenerativeRequestStats:
+    """Build request statistics for audio aggregate metric tests.
+
+    :param request_id: Identifier for the synthetic request.
+    :param output_seconds: Generated-audio duration, if measured.
+    :param output_rtf: Stored per-request RTF, if measured.
+    :param input_seconds: Input-audio duration, if measured.
+    :param status: Request status for its status accumulator.
+    :param request_start: Request start time, or None when unavailable.
+    :param request_end: Request end time, or None when unavailable.
+    :return: Request statistics containing the supplied audio values.
+    :raises ValidationError: If a supplied timing or usage value is invalid.
+    """
+    return GenerativeRequestStats(
+        request_id=request_id,
+        info=RequestInfo(
+            request_id=request_id,
+            status=status,
+            timings=RequestTimings(
+                request_start=request_start,
+                request_end=request_end,
+                resolve_start=request_start,
+                resolve_end=request_end,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_seconds=input_seconds),
+        output_metrics=UsageMetrics(
+            audio_seconds=output_seconds,
+            audio_rtf=output_rtf,
+        ),
+    )
+
+
+def test_compile_audio_aggregates_successful_output_audio_only() -> None:
+    """Check throughput and duration-weighted RTF using successful output audio.
+
+    Input audio, incomplete output, and errored output do not affect successful
+    output totals. A successful request without RTF contributes to throughput
+    but not aggregate RTF.
+
+    :return: None.
+    :raises AssertionError: If the compiled totals or rates differ.
+    :raises ValueError: If the accumulator lacks its measurement window.
+    ## WRITTEN BY AI ##
+    """
+    successful = [
+        _make_audio_metric_request(
+            "audio-2s",
+            output_seconds=2,
+            output_rtf=0.5,
+            input_seconds=100,
+        ),
+        _make_audio_metric_request(
+            "audio-4s",
+            output_seconds=4,
+            output_rtf=1.5,
+            input_seconds=100,
+            request_start=101.1,
+            request_end=101.5,
+        ),
+        _make_audio_metric_request(
+            "audio-3s-no-rtf",
+            output_seconds=3,
+            output_rtf=None,
+            input_seconds=100,
+            request_start=102.1,
+            request_end=104,
+        ),
+    ]
+    accumulator = _make_accumulator(successful, 100.0, 110.0)
+    accumulator.incomplete.requests_stats = [
+        _make_audio_metric_request(
+            "incomplete",
+            output_seconds=1000,
+            output_rtf=50,
+            status="cancelled",
+            request_start=105,
+            request_end=106,
+        )
+    ]
+    accumulator.errored.requests_stats = [
+        _make_audio_metric_request(
+            "errored",
+            output_seconds=2000,
+            output_rtf=80,
+            status="errored",
+            request_start=107,
+            request_end=108,
+        )
+    ]
+
+    audio = GenerativeMetrics.compile(accumulator).audio
+
+    assert audio.seconds is not None
+    assert audio.seconds.input is not None
+    assert audio.seconds.output is not None
+    assert audio.seconds.input.successful.total_sum == 300
+    assert audio.seconds.output.successful.total_sum == 9
+    assert audio.seconds.output.successful.count == 3
+    assert audio.seconds.output.incomplete.total_sum == 1000
+    assert audio.seconds.output.errored.total_sum == 2000
+    assert audio.audio_throughput == pytest.approx(0.9)
+    assert audio.aggregate_rtf == pytest.approx(7 / 6)
+
+
+def test_compile_audio_omits_rates_without_valid_measurements() -> None:
+    """Return None when audio rates lack samples or a valid denominator.
+
+    :return: None.
+    :raises AssertionError: If missing data or a zero measurement window yields a rate.
+    ## WRITTEN BY AI ##
+    """
+    no_audio = GenerativeMetrics._compile_audio([], [], [], 10)
+    assert no_audio.audio_throughput is None
+    assert no_audio.aggregate_rtf is None
+
+    no_rtf = GenerativeMetrics._compile_audio(
+        [
+            _make_audio_metric_request(
+                "audio-without-latency",
+                output_seconds=2,
+                output_rtf=None,
+            )
+        ],
+        [],
+        [],
+        10,
+    )
+    assert no_rtf.audio_throughput == pytest.approx(0.2)
+    assert no_rtf.aggregate_rtf is None
+
+    zero_window = GenerativeMetrics._compile_audio(
+        [
+            _make_audio_metric_request(
+                "audio-with-rtf",
+                output_seconds=2,
+                output_rtf=0.5,
+            )
+        ],
+        [],
+        [],
+        0,
+    )
+    assert zero_window.audio_throughput is None
+    assert zero_window.aggregate_rtf == pytest.approx(0.5)
 
 
 class TestScheduleRelativeMetrics:
