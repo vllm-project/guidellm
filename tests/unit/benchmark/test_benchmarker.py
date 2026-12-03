@@ -343,9 +343,8 @@ async def test_output_tokens_are_counted_after_requests_and_before_compile(
     monkeypatch.setattr(module, "Scheduler", Mock(return_value=Mock(run=schedule)))
     accumulator = Mock()
     accumulator.update_estimate.side_effect = lambda *args: events.append("update")
-    accumulator.count_missing_output_tokens.side_effect = lambda _: events.append(
-        "count"
-    )
+    accumulator.set_output_token_counter.side_effect = lambda _: events.append("set")
+    accumulator.count_missing_output_tokens.side_effect = lambda: events.append("count")
     benchmark_class = Mock()
     benchmark_class.compile.side_effect = lambda **_: events.append("compile")
     count_output_tokens = Mock()
@@ -364,5 +363,6 @@ async def test_output_tokens_are_counted_after_requests_and_before_compile(
     ):
         pass
 
-    accumulator.count_missing_output_tokens.assert_called_once_with(count_output_tokens)
-    assert events == ["update", "update", "count", "compile"]
+    accumulator.set_output_token_counter.assert_called_once_with(count_output_tokens)
+    accumulator.count_missing_output_tokens.assert_called_once_with()
+    assert events == ["set", "update", "update", "count", "compile"]

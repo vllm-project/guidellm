@@ -42,18 +42,17 @@ async def test_counts_text_with_the_benchmark_tokenizer():
 
 @pytest.mark.sanity
 @pytest.mark.asyncio
-async def test_tokenizer_load_failure_returns_none_and_warns_once():
+async def test_tokenizer_load_failure_returns_no_counter_and_warns():
     """
-    If the tokenizer cannot be loaded, counting returns None so the request
-    target stays in place, and the warning is logged only once.
+    If the tokenizer cannot be loaded there is no counter, so no response text
+    is kept and counts keep the request target; the failure is logged.
 
     ## WRITTEN BY AI ##
     """
     factory, _ = _tokenizer_factory(error=OSError("no such tokenizer"))
-    counter = await _load_counter(factory)
 
     with patch("guidellm.benchmark.output_tokens.logger") as logger:
-        assert counter("one two") is None
-        assert counter("three") is None
+        counter = await _load_counter(factory)
 
+    assert counter is None
     logger.warning.assert_called_once()
