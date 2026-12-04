@@ -59,6 +59,17 @@ GuideLLM 支持多种图像数据加载方式。首先，数据源整体必须�
 
 `encode_media` 数据预处理器会在后端构造请求前编码图像。使用 `--data-preprocessor` 配置预处理器，并将编码选项放在 `image_kwargs` 中。
 
+例如，将图像最长边限制为 512 像素：
+
+```bash
+guidellm run \
+  --backend "kind=openai_http,target=http://localhost:8000" \
+  --profile kind=synchronous \
+  --data '{"kind":"huggingface","source":"lmms-lab/MMBench_EN","load_kwargs":{"split":"test"}}' \
+  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"image_column":"image"}}' \
+  --data-preprocessor kind=encode_media,image_kwargs.max_size=512
+```
+
 #### `image_kwargs`
 
 支持的参数包括：
@@ -71,6 +82,9 @@ GuideLLM 支持多种图像数据加载方式。首先，数据源整体必须�
 - `"encode_type"`：指定图像在请求中的传递方式。
   - `"base64"`（默认值）：下载图像（如果来源是 URL）或读取图像，进行处理（缩放），然后将其编码为 Base64 字符串。
   - `"url"`：在请求中直接发送图像 URL。推理服务器必须能够访问该图像 URL。此类型不能使用缩放选项。
+
+> [!WARNING]\
+> 一旦指定 `--data-preprocessor`，除列映射器外，其余默认预处理器都会被替换。请显式指定本次运行所需的所有其他预处理器，例如 `--data-preprocessor kind=encode_media,image_kwargs.max_size=512`。
 
 将图像缩放到最长边不超过 512 像素：
 
@@ -107,7 +121,7 @@ GuideLLM 会捕获整个请求生命周期的全面指标，并将其存储在 `
 ### 输出文件
 
 - **`benchmarks.json`**：完整的分层统计对象，包含调度器耗时、请求分布，以及文本和图像的详细指标摘要。
-- **`benchmarks.csv`**：逐请求导出 `GenerativeRequestStats`，适用于分析单个请求的性能、延迟以及具体输入/输出配置。
+- **`benchmarks.csv`**：每次基准测试导出一行，包含汇总指标和分布统计，便于比较测试策略和共享结果。
 - **`benchmarks.html`**：汇总性能数据的可视化报告。
 
 ### 采集的指标
@@ -181,7 +195,6 @@ guidellm run \
 ✔ Benchmarking complete, generated 1 benchmark(s)
 …   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
 …   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-…   html    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.html
 ```
 
 ### 2. 图像描述
@@ -231,5 +244,4 @@ guidellm run \
 ✔ Benchmarking complete, generated 1 benchmark(s)
 …   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
 …   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-…   html    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.html
 ```
