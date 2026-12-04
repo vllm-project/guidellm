@@ -1581,6 +1581,117 @@ class TestGoodputPopulation:
         assert metrics.slo_attainment == pytest.approx(0.1)
 
     @pytest.mark.regression
+    def test_errored_requests_do_not_score_an_unmeasurable_objective(self):
+        """
+        Leave an objective undetermined when no successful request measured it.
+
+        A non-streaming backend has no first-token timing, so TTFT cannot be
+        evaluated for any request. Counting errored requests against it would
+        report 0.0 where the objective does not apply.
+
+        ## WRITTEN BY AI ##
+        """
+        base = SCHEDULE_BASE_TIME
+        successful = [_make_scheduled_stats("ok", base, base, base + 1.0)]
+        accumulator = _make_goodput_accumulator(
+            successful, base, base + 10.0, GoodputSLO(ttft_ms=500)
+        )
+        accumulator.errored.requests_stats = [_make_errored_stats("err", base)]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.slo_attainment is None
+        assert metrics.slo_determined_requests == 0
+        assert metrics.request_goodput is None
+        assert metrics.output_token_goodput is None
+        assert metrics.slo_attainment_by_metric["ttft_ms"].model_dump() == {
+            "conforming_requests": 0,
+            "determined_requests": 0,
+            "attainment": None,
+        }
+
+    @pytest.mark.regression
+    def test_errored_requests_count_only_for_measurable_objectives(self):
+        """
+        Score errors on the objectives measured, leaving the others undetermined.
+
+        TTFT cannot be evaluated on a non-streaming run, so the combined metric
+        stays unset. E2EL is measurable, and the errored request counts as
+        non-conforming there.
+
+        ## WRITTEN BY AI ##
+        """
+        base = SCHEDULE_BASE_TIME
+        successful = [_make_scheduled_stats("ok", base, base, base + 1.0)]
+        accumulator = _make_goodput_accumulator(
+            successful, base, base + 10.0, GoodputSLO(ttft_ms=200, e2el_ms=2000)
+        )
+        accumulator.errored.requests_stats = [_make_errored_stats("err", base)]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.slo_attainment is None
+        assert metrics.request_goodput is None
+        assert metrics.slo_attainment_by_metric["ttft_ms"].attainment is None
+        assert metrics.slo_attainment_by_metric["ttft_ms"].determined_requests == 0
+        e2el = metrics.slo_attainment_by_metric["e2el_ms"]
+        assert e2el.determined_requests == 2
+        assert e2el.conforming_requests == 1
+        assert e2el.attainment == pytest.approx(0.5)
+
+    @pytest.mark.regression
+    def test_errored_requests_count_against_a_measurable_objective(self):
+        """
+        Keep scoring errors against objectives a successful request measured.
+
+        A streaming request records TTFT, so an errored request still counts as
+        non-conforming for that objective.
+
+        ## WRITTEN BY AI ##
+        """
+        base = SCHEDULE_BASE_TIME
+        successful = [_make_latency_stats("ok", base, base + 0.1, base + 1.0)]
+        accumulator = _make_goodput_accumulator(
+            successful, base, base + 10.0, GoodputSLO(ttft_ms=500)
+        )
+        accumulator.errored.requests_stats = [_make_errored_stats("err", base)]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.slo_determined_requests == 2
+        assert metrics.slo_attainment == pytest.approx(0.5)
+        summary = metrics.slo_attainment_by_metric["ttft_ms"]
+        assert summary.determined_requests == 2
+        assert summary.conforming_requests == 1
+
+    @pytest.mark.regression
+    def test_all_errored_run_reports_unset_attainment(self):
+        """
+        Leave attainment unset when no request produced a measurement.
+
+        Without a successful request there is nothing to establish that an
+        objective applies to the workload, so errors alone do not make it
+        measurable. The request totals report the failures.
+
+        ## WRITTEN BY AI ##
+        """
+        base = SCHEDULE_BASE_TIME
+        accumulator = _make_goodput_accumulator(
+            [], base, base + 10.0, GoodputSLO(ttft_ms=500)
+        )
+        accumulator.errored.requests_stats = [
+            _make_errored_stats("err-1", base),
+            _make_errored_stats("err-2", base),
+        ]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.slo_attainment is None
+        assert metrics.slo_determined_requests == 0
+        assert metrics.request_goodput is None
+        assert metrics.slo_attainment_by_metric["ttft_ms"].attainment is None
+
+    @pytest.mark.regression
     def test_incomplete_requests_are_excluded(self):
         """
         Ignore requests cancelled at the measurement boundary.

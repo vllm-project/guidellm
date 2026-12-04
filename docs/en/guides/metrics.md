@@ -49,7 +49,7 @@ These metrics provide a breakdown of the overall request statuses, helping users
 
 ### SLO Attainment
 
-- **Definition**: The fraction of requests meeting every configured latency objective. Reported only when objectives are set through `--metrics`. Errored requests count as non-conforming. Requests cancelled at the run's duration limit, and requests whose objectives cannot be evaluated (such as time to first token on a non-streaming backend), are excluded from both the numerator and the denominator.
+- **Definition**: The fraction of requests meeting every configured latency objective. Reported only when objectives are set through `--metrics`. Errored requests count as non-conforming for objectives the workload can measure. Requests cancelled at the run's duration limit, and requests whose objectives cannot be evaluated (such as time to first token on a non-streaming backend), are excluded from both the numerator and the denominator. When no successful request measured an objective, both it and the combined attainment are `null` rather than zero, even if requests errored.
 - **Use Case**: States directly whether a deployment meets a target such as "TTFT under 200ms for 99% of requests". Because it is a ratio rather than a rate, it does not change with the length of the measurement window.
 
 ### Request Goodput
@@ -60,7 +60,7 @@ These metrics provide a breakdown of the overall request statuses, helping users
 ### Per-Objective SLO Attainment
 
 - **Definition**: Independent attainment for each configured `ttft_ms`, `tpot_ms` or `e2el_ms` objective, reported in `slo_attainment_by_metric`. Each entry contains `conforming_requests`, `determined_requests` and `attainment` (a fraction between 0 and 1, or `null` when its denominator is zero). Thresholds remain in `config.slo`.
-- **Population**: Each objective includes successful requests with its own measurement and all errored requests. Incomplete requests are excluded. A request missing TTFT can still be evaluated against E2EL, so individual objectives can have different denominators. Combined `slo_attainment` continues to require every configured measurement; it is not an average of the individual fractions.
+- **Population**: Each objective includes successful requests with its own measurement and, when the workload can measure that objective, errored requests. Incomplete requests are excluded. A request missing TTFT can still be evaluated against E2EL, so individual objectives can have different denominators. Combined `slo_attainment` continues to require every configured measurement; it is not an average of the individual fractions.
 - **Use Case**: Identifies which latency objective is breached when combined attainment is low. The console displays percentages and counts in a separate table; JSON and CSV retain fractions and counts.
 
 ### Output-Token Goodput
