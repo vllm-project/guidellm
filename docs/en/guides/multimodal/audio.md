@@ -53,7 +53,7 @@ To specify the mapping, use the `--data-column-mapper` argument with a JSON stri
 If you are combining multiple datasets (e.g., for prompts and audio), prepend the column name with the dataset index (starting at 0) or the dataset alias followed by a dot. For example, if the audio column is in the second dataset (index 1):
 
 ```bash
---data-column-mapper '{"kind":"generative_column_mapper","column_mappings": {"1.audio_column": "speech_data"}}'
+--data-column-mapper '{"kind":"generative_column_mapper","column_mappings": {"audio_column": "1.speech_data"}}'
 ```
 
 ### Media Encoding and Request Options
@@ -190,7 +190,7 @@ The above command benchmarks the audio/transcriptions endpoint on the target ser
 
 ### 2. Audio Translation
 
-This benchmark tests audio translation models like Whisper at converting audio in one language to text in another. Use the Whisper vLLM serving command above or a similar model that supports the audio translation endpoint. For this example, we use only the audio data from the LibriSpeech dataset; however, a prompt can also be provided if desired, as shown in the Audio Chat example.
+This benchmark tests audio translation models like Whisper at converting audio in one language to text in another. Use the Whisper vLLM serving command above or a similar model that supports the audio translation endpoint. For this example, we use only the French audio data from the `google/fleurs` dataset; however, a prompt can also be provided if desired, as shown in the Audio Chat example.
 
 **Command:**
 
@@ -199,19 +199,19 @@ guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","request_format":"/v1/audio/translations","extras":{"body":{"language":"fr"}}}' \
   --profile kind=synchronous \
   --constraint kind=max_requests,count=20 \
-  --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
+  --data '{"kind":"huggingface","source":"google/fleurs","load_kwargs":{"name":"fr_fr","split":"test"}}' \
   --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"audio_column":"audio"}}'
 ```
 
 **Key Parameters:**
 
-- `--backend`: Server URL, translation endpoint, and target language via `extras.body`
+- `--backend`: Server URL, translation endpoint, and source language via `extras.body`
 - `--profile kind=synchronous`: Sequential execution mode
 - `--constraint kind=max_requests,count=20`: Limits the test to 20 requests
 - `--data`: HuggingFace dataset with `load_kwargs` for the "clean" config and "test" split. See [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset) for full list of valid options.
 - `--data-column-mapper`: Identifies the audio column for audio processing
 
-The above command benchmarks the audio/translations endpoint on the target server using audio from the LibriSpeech dataset and requesting translations to French. It will result in an output similar to the following:
+The above command benchmarks the audio/translations endpoint on the target server using audio from the `google/fleurs` dataset and requesting translations from French to English. It will result in an output similar to the following:
 
 ```bash
 ✔ OpenAIHTTPBackend backend validated with model openai/whisper-small
