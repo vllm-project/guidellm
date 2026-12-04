@@ -1078,7 +1078,10 @@ class SLOAttainmentSummary(StandardBaseModel):
     determined_requests: int = Field(
         default=0,
         ge=0,
-        description="Successful requests with a measurement, plus errored requests",
+        description=(
+            "Successful requests with a measurement, plus errored requests "
+            "when the workload can measure the objective"
+        ),
     )
 
     @computed_field  # type: ignore[misc]
@@ -1270,10 +1273,11 @@ class GenerativeMetrics(StandardBaseDict):
         default=None,
         description=(
             "Fraction of requests meeting every configured latency objective, "
-            "between 0.0 and 1.0. Errored requests count as non-conforming. "
-            "Requests cancelled at the measurement boundary, and requests whose "
-            "objectives cannot be evaluated, are excluded from both numerator "
-            "and denominator. None when no objectives are configured"
+            "between 0.0 and 1.0. Errored requests count as non-conforming "
+            "when the workload can measure every objective. Requests cancelled "
+            "at the measurement boundary, and requests whose objectives cannot "
+            "be evaluated, are excluded from both numerator and denominator. "
+            "None when no objectives are configured or none can be evaluated"
         ),
     )
     slo_determined_requests: int = Field(
@@ -1281,7 +1285,7 @@ class GenerativeMetrics(StandardBaseDict):
         description=(
             "Number of requests slo_attainment is averaged over: successful "
             "requests whose objectives could all be evaluated, plus errored "
-            "requests, which count as non-conforming"
+            "requests when every objective is measurable on this workload"
         ),
     )
     request_goodput: StatusDistributionSummary | None = Field(
@@ -1305,8 +1309,9 @@ class GenerativeMetrics(StandardBaseDict):
         description=(
             "Independent attainment for each configured objective, keyed by "
             "ttft_ms, tpot_ms or e2el_ms. Each denominator excludes successful "
-            "requests missing that objective's measurement and includes errors. "
-            "None when no objectives are configured"
+            "requests missing that objective's measurement and includes errors "
+            "only when the workload can measure the objective. None when no "
+            "objectives are configured"
         ),
     )
 
@@ -1336,6 +1341,13 @@ class GenerativeMetrics(StandardBaseDict):
         excluded instead, because they were cancelled at the measurement
         boundary by the run's own duration limit rather than by the server.
 
+        An errored request only counts against an objective this workload can
+        measure, which at least one successful request demonstrates by producing
+        a measurement for it. Counting errors against an objective no successful
+        request could measure, such as TTFT on a non-streaming backend, would
+        report 0.0 where the objective does not apply. A run in which every
+        request errored leaves attainment unset for the same reason.
+
         Attainment is a ratio over the measured request population and so is not
         affected by how much of the measurement window the server spent filling
         its pipeline. The rate shares the window convention of
@@ -1358,9 +1370,9 @@ class GenerativeMetrics(StandardBaseDict):
         conforming: list[GenerativeRequestStats] = []
         determined = 0
         by_metric = {
-            name: SLOAttainmentSummary(determined_requests=len(errored))
-            for name in slo.model_dump(exclude_none=True)
+            name: SLOAttainmentSummary() for name in slo.model_dump(exclude_none=True)
         }
+        measurable: dict[str, bool] = dict.fromkeys(by_metric, False)
         for stats in successful:
             verdicts = slo.evaluate_objectives(
                 ttft_ms=stats.time_to_first_token_ms,
@@ -1374,21 +1386,27 @@ class GenerativeMetrics(StandardBaseDict):
             for name, verdict in verdicts.items():
                 by_metric[name].determined_requests += verdict is not None
                 by_metric[name].conforming_requests += verdict is True
+                measurable[name] = measurable[name] or verdict is not None
             if None in verdicts.values():
                 continue
             determined += 1
             if all(verdicts.values()):
                 conforming.append(stats)
 
-        # An errored request produced no conforming response, so it lowers
-        # attainment without needing its latencies to be measurable.
-        determined += len(errored)
+        # Errored requests count as non-conforming, but only for the objectives
+        # this workload can measure; see _add_errored_requests.
+        determined = cls._add_errored_requests(
+            by_metric=by_metric,
+            measurable=measurable,
+            errored=errored,
+            determined=determined,
+        )
 
         if determined == 0:
-            # Every request lacked a measurement for at least one objective, so
-            # there is no population to average over. Reporting 0.0 here would
-            # read as "nothing met the objectives" rather than "the objectives
-            # do not apply to this workload".
+            # No successful request had every objective measured, so there is
+            # no population to average over. Reporting 0.0 here would read as
+            # "nothing met the objectives" rather than "the objectives do not
+            # apply to this workload".
             return None, 0, None, None, by_metric
 
         goodput = StatusDistributionSummary.rate_distribution_from_timings_function(
@@ -1418,6 +1436,38 @@ class GenerativeMetrics(StandardBaseDict):
             token_goodput,
             by_metric,
         )
+
+    @staticmethod
+    def _add_errored_requests(
+        by_metric: dict[str, SLOAttainmentSummary],
+        measurable: dict[str, bool],
+        errored: list[GenerativeRequestStats],
+        determined: int,
+    ) -> int:
+        """
+        Count errored requests against the objectives this workload can measure.
+
+        An errored request produced no conforming response, so it lowers
+        attainment without needing its latencies to be measurable. It can only
+        count against an objective at least one successful request measured,
+        though: counting errors against an objective no successful request could
+        measure, such as TTFT on a non-streaming backend, would report 0.0 where
+        the objective does not apply. A run in which every request errored leaves
+        attainment unset for the same reason.
+
+        :param by_metric: Per-objective counts to update in place
+        :param measurable: Whether a successful request measured each objective
+        :param errored: Errored request statistics within the measurement window
+        :param determined: Combined determined count from successful requests
+        :return: Combined determined count, including errors where they count
+        """
+        for name, is_measurable in measurable.items():
+            if is_measurable:
+                by_metric[name].determined_requests += len(errored)
+        if determined and all(measurable.values()):
+            return determined + len(errored)
+
+        return determined
 
     @classmethod
     def _compile_audio(
