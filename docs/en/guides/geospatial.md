@@ -1,6 +1,6 @@
 # Geospatial Model Benchmarking
 
-GuideLLM supports benchmarking geospatial models that process satellite and remote sensing imagery. This guide focuses on benchmarking [TerraTorch](https://terrastackai.github.io/terratorch/stable/guide/vllm/intro/) Geospatial models like IBM-NASA's Prithvi using vLLM's `/pooling` endpoint.
+GuideLLM supports benchmarking geospatial models that process satellite and remote sensing imagery. This guide focuses on benchmarking [TerraTorch](https://torchgeo.org/terratorch/1.2.2/guide/vllm/intro/) Geospatial models like IBM-NASA's Prithvi using vLLM's `/pooling` endpoint.
 
 ## Overview
 

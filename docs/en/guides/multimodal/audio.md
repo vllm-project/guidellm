@@ -208,7 +208,7 @@ guidellm run \
 - `--backend`: Server URL, translation endpoint, and source language via `extras.body`
 - `--profile kind=synchronous`: Sequential execution mode
 - `--constraint kind=max_requests,count=20`: Limits the test to 20 requests
-- `--data`: HuggingFace dataset with `load_kwargs` for the "clean" config and "test" split. See [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset) for full list of valid options.
+- `--data`: HuggingFace dataset with `load_kwargs` for the "fr_fr" config and "test" split. See [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset) for full list of valid options.
 - `--data-column-mapper`: Identifies the audio column for audio processing
 
 The above command benchmarks the audio/translations endpoint on the target server using audio from the `google/fleurs` dataset and requesting translations from French to English. It will result in an output similar to the following:

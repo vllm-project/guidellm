@@ -25,15 +25,17 @@ For each metric, the algorithm:
 Over-saturation is detected only when **all** of the following hold:
 
 - The minimum duration has been met (`duration >= min_seconds`) and the run has lasted at least `minimum_ttft` seconds
-- There are enough concurrent-request samples for reliable slope estimation (`concurrent_n >= minimum_window_size`)
+- The **effective** concurrent-request sample count reaches `minimum_window_size`: `min(elapsed_seconds, concurrent_n) >= minimum_window_size`, where `concurrent_n` is the reported number of retained concurrent-request samples and `elapsed_seconds` is how long the run has lasted
 - At least half of the TTFT samples **currently retained in the sliding window** exceed `minimum_ttft` (the violation gate described below)
 - The concurrent-request slope is a statistically significant positive slope, **and either** the TTFT slope is also a statistically significant positive slope, **or** fewer than `minimum_window_size` TTFT samples are available, in which case detection falls back to the concurrent-request slope alone
 
+The concurrent-request gate counts both samples and seconds. Internally, the constraint computes `effective_concurrent_n = min(elapsed_seconds, concurrent_n)`, where `elapsed_seconds` is how long the run has lasted and `concurrent_n` is the reported number of retained concurrent-request samples. Samples recorded within the same second are highly correlated and add little independent evidence, so elapsed time caps how much evidence the window can hold. `minimum_window_size` is compared against this capped count, not against `concurrent_n` itself: with `minimum_window_size=5` and `min_seconds=0`, a run that reports 6 samples after 3.5 seconds has an effective count of 3.5 and does not qualify until 5 seconds have elapsed. Early runs can therefore fail this gate even when the reported count already meets the threshold. Because detection also requires `duration >= min_seconds` and `duration >= minimum_ttft`, the elapsed-time side of the cap can only suppress detection when those floors are below `minimum_window_size`; with the defaults (`min_seconds=30.0`, `minimum_ttft=2.5`, `minimum_window_size=5`) elapsed time alone already satisfies the threshold whenever `concurrent_n` does.
+
 ### The two easy-to-miss conditions
 
-1. **At least half of the retained TTFT samples must exceed `minimum_ttft`.** Each retained TTFT sample above `minimum_ttft` is counted as a *violation* (`ttft_violations`). Before any slope is considered, detection is suppressed while `ttft_n > ttft_violations * 2`, which is equivalent to requiring `ttft_violations >= ceil(ttft_n / 2)` — at least half. The counter and the sample window are pruned together, so this ratio always describes the current window, not the whole run. A run whose TTFT is rising but has not yet pushed more than half of its retained samples above `minimum_ttft` will not be reported as over-saturated.
+1. **At least half of the retained TTFT samples must exceed `minimum_ttft`.** Each retained TTFT sample above `minimum_ttft` is counted as a *violation* (`ttft_violations`). Before any slope is considered, detection is suppressed while `ttft_n > ttft_violations * 2`, which is equivalent to requiring `ttft_violations >= ceil(ttft_n / 2)` — at least half. The counter and the sample window are pruned together, so this ratio always describes the current window, not the whole run. A run whose TTFT is rising will not be reported as over-saturated while fewer than half of its retained samples exceed `minimum_ttft`; exactly half passes the documented `ttft_violations`/`ttft_n` gate.
 
-2. **Too few TTFT samples fall back to the concurrent-request slope alone.** If fewer than `minimum_window_size` TTFT samples have been retained (for example, a short run or a very slow first-token stream), the TTFT slope is not used. Once the gates above pass, `is_over_saturated` is decided by the concurrent-request slope by itself, so a stop can occur without a positive TTFT slope.
+2. **Too few TTFT samples fall back to the concurrent-request slope alone — but only after the earlier gates pass.** If fewer than `minimum_window_size` TTFT samples have been retained (for example, a short run or a very slow first-token stream), the TTFT slope is not used. The fallback decides `is_over_saturated` only once every earlier gate has passed; when it is reached, the concurrent-request slope decides the result by itself, so a stop can occur without a positive TTFT slope. If any earlier gate fails, the fallback is never reached, so the result does not reflect the concurrent-request slope alone even if that slope is positive: with 4 TTFT samples and 1 violation, for example, the violation gate returns `false` first.
 
 Condition 1 is evaluated before condition 2: the concurrent-slope-only fallback is **still subject to** the "at least half of the retained TTFT samples exceed `minimum_ttft`" gate.
 
@@ -85,7 +87,7 @@ The following parameters can be configured when enabling over-saturation detecti
 - **`moe_threshold`** (float, default: `2.0`): Margin of error threshold for slope detection. Lower values make detection more sensitive to degradation.
 - **`minimum_ttft`** (float, default: `2.5`): TTFT threshold in seconds used to count violations. A retained TTFT sample counts as a violation when its TTFT is greater than this value, and detection is suppressed unless **at least half** of the retained TTFT samples are violations. It therefore filters on how *many* slow first tokens are present, not only on the TTFT slope. The benchmark must also have run for at least this many seconds before detection is evaluated.
 - **`maximum_window_ratio`** (float, default: `0.75`): Maximum window size as a ratio of total requests. Limits memory usage by capping the number of tracked requests.
-- **`minimum_window_size`** (int, default: `5`): Minimum data points required for slope estimation. Ensures statistical reliability before making detection decisions.
+- **`minimum_window_size`** (int, default: `5`): Minimum data points required for slope estimation. Ensures statistical reliability before making detection decisions. For the concurrent-request gate, this threshold is compared against the capped count `min(elapsed_seconds, concurrent_n)` rather than the reported `concurrent_n`, so an early run may need to last at least this many seconds before detection can trigger.
 - **`confidence`** (float, default: `0.95`): Statistical confidence level for t-distribution calculations (0-1). Higher values require stronger evidence before detecting over-saturation.
 
 ## Use Cases
@@ -118,7 +120,7 @@ When over-saturation detection is configured (in either `"enforce"` or `"monitor
 - **`is_over_saturated`** (bool): Whether over-saturation was detected at the time of evaluation
 - **`concurrent_slope`** (float): The calculated slope for concurrent requests
 - **`concurrent_slope_moe`** (float): The margin of error for the concurrent requests slope
-- **`concurrent_n`** (int): The number of data points used for concurrent requests slope calculation
+- **`concurrent_n`** (int): The reported number of retained concurrent-request samples. The gate does not compare this value directly to `minimum_window_size`; it uses the capped count `min(elapsed_seconds, concurrent_n)`.
 - **`ttft_slope`** (float): The calculated slope for TTFT
 - **`ttft_slope_moe`** (float): The margin of error for the TTFT slope
 - **`ttft_n`** (int): The number of data points used for TTFT slope calculation
@@ -130,8 +132,9 @@ These metrics can help you understand why over-saturation was detected and fine-
 
 Because of the conditions above, `is_over_saturated` cannot be inferred from the slopes alone. When reviewing metadata (both fields are computed over the current, pruned window):
 
-- If `ttft_violations * 2 < ttft_n`, the half-of-samples gate suppressed detection: the slopes may look positive while `is_over_saturated` is `false`. This often means most retained first tokens are still faster than `minimum_ttft`.
-- If `ttft_n < minimum_window_size` (default `5`), the TTFT slope was not used and `is_over_saturated` reflects the concurrent-request slope alone. In that case `ttft_slope` can be `None` or stale from an earlier evaluation, so a missing or negative `ttft_slope` does not by itself mean TTFT was healthy.
+- If `ttft_violations * 2 < ttft_n`, the half-of-samples gate suppressed detection: `is_over_saturated` is `false` even though the slopes may look positive. This often means most retained first tokens are still faster than `minimum_ttft`. The early return also skips both slope calculations, so `concurrent_slope` and `ttft_slope` are left at their values from an earlier evaluation (or are `None` if no slope has been computed yet) and do not establish the current trend.
+- If `concurrent_n >= minimum_window_size` but `is_over_saturated` is `false`, check how long the run has lasted. The concurrent-request gate uses `min(elapsed_seconds, concurrent_n)`, so a reported count that meets the threshold does not qualify until the elapsed seconds do as well. This is only possible when `min_seconds` (or `minimum_ttft`) is set below `minimum_window_size`, or when `minimum_window_size` is raised above the configured duration floors.
+- If `ttft_n < minimum_window_size` (default `5`) and the earlier gates passed, the TTFT slope was not used and `is_over_saturated` reflects the concurrent-request slope alone. If an earlier gate failed (for example, `ttft_violations * 2 < ttft_n`), the fallback was never reached, so the result does not reflect the concurrent-request slope alone even when that slope is positive. In the fallback case, `ttft_slope` can be `None` or stale from an earlier evaluation, so a missing or negative `ttft_slope` does not by itself mean TTFT was healthy.
 - A `true` `is_over_saturated` therefore means either both slopes were positive, or there were too few TTFT samples and the concurrent-request slope was positive.
 
 ## Example: Complete Benchmark with Over-Saturation Detection
