@@ -15,11 +15,12 @@ from __future__ import annotations
 import random
 import time
 from collections.abc import Callable
-from typing import Literal
+from typing import ClassVar, Literal
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from guidellm.benchmark.schemas.base import BenchmarkAccumulator, BenchmarkConfig
+from guidellm.logger import logger
 from guidellm.scheduler import SchedulerState
 from guidellm.schemas import (
     GenerationRequest,
@@ -617,6 +618,16 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             "Whether to clear outputs for non-sampled requests while keeping args"
         ),
     )
+    _count_output_tokens: Callable[[list[str]], list[int]] | None = PrivateAttr(
+        default=None
+    )
+    _uncounted_outputs: list[tuple[int, str]] = PrivateAttr(default_factory=list)
+    _uncounted_characters: int = PrivateAttr(default=0)
+
+    #: Characters of response text kept for deferred counting before the kept
+    #: text is counted on the spot, which bounds memory on long benchmarks.
+    #: Counting that much text holds the result drain for a few seconds.
+    max_uncounted_characters: ClassVar[int] = 16 * 1024 * 1024
 
     def get_sampled(self) -> list[GenerativeRequestStats]:
         """
@@ -703,6 +714,7 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
 
         current_index = len(self.requests_stats)
         self.requests_stats.append(stats)
+        self._keep_text_to_count(response, current_index, prefer_response_metrics)
 
         if self.sample_size is None:
             # Keeping all requests, don't need to sample
@@ -732,6 +744,68 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             self.samples[replace_index] = current_index
 
         return stats
+
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
+        """
+        Enable counting output tokens for responses that arrive without usage.
+
+        Without a counter no response text is kept, and those responses keep the
+        request's output token count.
+
+        :param count_tokens: Returns the token count of each text in a list
+        """
+        self._count_output_tokens = count_tokens
+
+    def count_missing_output_tokens(self) -> None:
+        """
+        Count the kept response texts and set the output tokens of their stats.
+
+        Called after the requests finish and before compiling, and during the run
+        whenever the kept text exceeds ``max_uncounted_characters``.
+        """
+        if self._count_output_tokens is None or not self._uncounted_outputs:
+            return
+        try:
+            counts = self._count_output_tokens(
+                [text for _, text in self._uncounted_outputs]
+            )
+            for (index, _), tokens in zip(self._uncounted_outputs, counts, strict=True):
+                self.requests_stats[index].output_metrics.text_tokens = tokens
+        except Exception as err:  # noqa: BLE001
+            # The rest keep the request's output token count, as without a counter
+            logger.warning(
+                "Counting output tokens failed ({}); responses without usage that "
+                "are not counted yet keep the requested output length.",
+                err,
+            )
+            self._count_output_tokens = None
+        self._uncounted_outputs.clear()
+        self._uncounted_characters = 0
+
+    def _keep_text_to_count(
+        self,
+        response: GenerationResponse | None,
+        index: int,
+        prefer_response_metrics: bool,
+    ) -> None:
+        # Kept before sampling may clear the output. When request metrics are
+        # preferred, the request's count stands, so nothing is kept.
+        if (
+            self._count_output_tokens is None
+            or not prefer_response_metrics
+            or response is None
+            or response.output_metrics.text_tokens is not None
+        ):
+            return
+        text = (response.reasoning_text or "") + (response.text or "")
+        if not text:
+            return
+        self._uncounted_outputs.append((index, text))
+        self._uncounted_characters += len(text)
+        if self._uncounted_characters > self.max_uncounted_characters:
+            self.count_missing_output_tokens()
 
     def clear_stats_data(self, stats: GenerativeRequestStats | int):
         if isinstance(stats, int):
@@ -907,3 +981,19 @@ class GenerativeBenchmarkAccumulator(
         metrics_accumulator.update_estimate(stats, duration)
         self.total_metrics.update_estimate(stats, duration)
         self.scheduler_metrics.update_estimate(scheduler_state, stats)
+
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
+        """
+        Enable counting output tokens for responses that arrive without usage.
+
+        :param count_tokens: Returns the token count of each text in a list
+        """
+        for requests in (self.completed, self.incomplete, self.errored):
+            requests.set_output_token_counter(count_tokens)
+
+    def count_missing_output_tokens(self) -> None:
+        """Count the response texts kept for responses that arrived without usage."""
+        for requests in (self.completed, self.incomplete, self.errored):
+            requests.count_missing_output_tokens()
