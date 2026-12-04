@@ -45,6 +45,6 @@ GuideLLM은 대규모 언어 모델의 배포 환경을 손쉽게 평가하고 �
 
   벤치마크 결과를 해석하여 처리량, 지연 시간 및 신뢰성을 파악하고, 배포 환경을 최적화합니다.
 
-  [:octicons-arrow-right-24: 분석 가이드(영문)](../../getting-started/analyze.md)
+  [:octicons-arrow-right-24: 분석 가이드](analyze.md)
 
 </div>

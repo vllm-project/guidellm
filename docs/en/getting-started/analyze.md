@@ -107,7 +107,7 @@ report = GenerativeBenchmarksReport.load_file("benchmarks.json")
 # Access individual benchmarks
 for benchmark in report.benchmarks:
     # Print basic info
-    print(f"Benchmark: {benchmark.id_}")
+    print(f"Benchmark: {benchmark.config.id_}")
     print(f"Type: {benchmark.type_}")
 
     # Access metrics
