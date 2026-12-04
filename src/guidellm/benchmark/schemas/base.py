@@ -166,7 +166,9 @@ class BenchmarkAccumulator(StandardBaseDict, ABC, Generic[RequestT, ResponseT]):
         """
         ...
 
-    def set_output_token_counter(self, count_tokens: Callable[[str], int]) -> None:
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
         """
         Enable counting output tokens for responses that arrive without usage.
 

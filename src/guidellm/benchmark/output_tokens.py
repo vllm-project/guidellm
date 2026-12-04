@@ -9,6 +9,7 @@ process, so neither the workers nor the result drain ever wait on a tokenizer.
 from __future__ import annotations
 
 import asyncio
+from typing import ClassVar
 
 from guidellm.data.tokenizers import DataTokenizer, TokenizerRegistry
 from guidellm.logger import logger
@@ -19,6 +20,8 @@ __all__ = ["OutputTokenCounter"]
 
 class OutputTokenCounter:
     """Count the tokens of response text with the benchmark's tokenizer."""
+
+    batch_size: ClassVar[int] = 256
 
     def __init__(self, config: DataTokenizerArgs, tokenizer: DataTokenizer):
         """
@@ -53,12 +56,14 @@ class OutputTokenCounter:
 
         return cls(config, tokenizer)
 
-    def __call__(self, text: str) -> int:
+    def __call__(self, texts: list[str]) -> list[int]:
         """
-        Count the tokens of a response's output text.
+        Count the tokens of responses' output texts in batches, which a fast
+        tokenizer encodes in parallel; the batch size bounds the token IDs held
+        at once.
 
-        :param text: Reasoning text followed by the response text
-        :return: The token count
+        :param texts: For each response, its reasoning text followed by its text
+        :return: The token count of each text
         """
         if not self._warned:
             self._warned = True
@@ -67,4 +72,13 @@ class OutputTokenCounter:
                 "the response text with tokenizer '{}'.",
                 self._config.model,
             )
-        return len(self._tokenizer().encode(text, add_special_tokens=False))
+        tokenizer = self._tokenizer()
+        counts: list[int] = []
+        for start in range(0, len(texts), self.batch_size):
+            encoded = tokenizer(
+                texts[start : start + self.batch_size],
+                add_special_tokens=False,
+                return_attention_mask=False,
+            )
+            counts.extend(len(ids) for ids in encoded["input_ids"])
+        return counts

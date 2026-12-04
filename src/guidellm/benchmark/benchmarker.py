@@ -79,7 +79,7 @@ class Benchmarker(
         confidence: float | None = 0.95,
         warnings: list[WarningRuleArgs] | None = None,
         collectors: CollectorProcess | None = None,
-        count_output_tokens: Callable[[str], int] | None = None,
+        count_output_tokens: Callable[[list[str]], list[int]] | None = None,
     ) -> AsyncIterator[BenchmarkT]:
         """
         Execute benchmark runs across scheduling strategies in the profile.

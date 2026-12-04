@@ -254,7 +254,7 @@ def _record(
 
 def _counting_accumulator(**kwargs) -> tuple[GenerativeRequestsAccumulator, Mock]:
     acc = GenerativeRequestsAccumulator(**kwargs)
-    counter = Mock(side_effect=lambda text: len(text.split()))
+    counter = Mock(side_effect=lambda texts: [len(text.split()) for text in texts])
     acc.set_output_token_counter(counter)
     return acc, counter
 
@@ -362,7 +362,8 @@ class TestCountMissingOutputTokens:
         _record(acc, "req-2", usage_tokens=None)
         assert counter.call_count == 0
         _record(acc, "req-3", usage_tokens=None)
-        assert counter.call_count == 3
+        assert counter.call_count == 1
+        assert len(counter.call_args.args[0]) == 3
         assert acc._uncounted_outputs == []
 
         _record(acc, "req-4", usage_tokens=None)

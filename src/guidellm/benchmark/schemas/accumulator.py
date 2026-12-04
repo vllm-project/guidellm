@@ -618,7 +618,9 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             "Whether to clear outputs for non-sampled requests while keeping args"
         ),
     )
-    _count_output_tokens: Callable[[str], int] | None = PrivateAttr(default=None)
+    _count_output_tokens: Callable[[list[str]], list[int]] | None = PrivateAttr(
+        default=None
+    )
     _uncounted_outputs: list[tuple[int, str]] = PrivateAttr(default_factory=list)
     _uncounted_characters: int = PrivateAttr(default=0)
 
@@ -743,14 +745,16 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
 
         return stats
 
-    def set_output_token_counter(self, count_tokens: Callable[[str], int]) -> None:
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
         """
         Enable counting output tokens for responses that arrive without usage.
 
         Without a counter no response text is kept, and those responses keep the
         request's output token count.
 
-        :param count_tokens: Returns the token count of a text
+        :param count_tokens: Returns the token count of each text in a list
         """
         self._count_output_tokens = count_tokens
 
@@ -761,11 +765,13 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
         Called after the requests finish and before compiling, and during the run
         whenever the kept text exceeds ``max_uncounted_characters``.
         """
-        if self._count_output_tokens is None:
+        if self._count_output_tokens is None or not self._uncounted_outputs:
             return
         try:
-            for index, text in self._uncounted_outputs:
-                tokens = self._count_output_tokens(text)
+            counts = self._count_output_tokens(
+                [text for _, text in self._uncounted_outputs]
+            )
+            for (index, _), tokens in zip(self._uncounted_outputs, counts, strict=True):
                 self.requests_stats[index].output_metrics.text_tokens = tokens
         except Exception as err:  # noqa: BLE001
             # The rest keep the request's output token count, as without a counter
@@ -975,11 +981,13 @@ class GenerativeBenchmarkAccumulator(
         self.total_metrics.update_estimate(stats, duration)
         self.scheduler_metrics.update_estimate(scheduler_state, stats)
 
-    def set_output_token_counter(self, count_tokens: Callable[[str], int]) -> None:
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
         """
         Enable counting output tokens for responses that arrive without usage.
 
-        :param count_tokens: Returns the token count of a text
+        :param count_tokens: Returns the token count of each text in a list
         """
         for requests in (self.completed, self.incomplete, self.errored):
             requests.set_output_token_counter(count_tokens)
