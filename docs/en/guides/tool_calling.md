@@ -215,11 +215,7 @@ Note that `required` vs `auto` can also result in different model behavior. For 
 
 **`tool_call_missing_behavior` implications:**
 
-This setting applies whenever a `client_tool_call` request produces no tool calls, regardless of the configured `tool_choice`:
-
-- `auto` -- the model may choose plain text instead of calling a tool, so a missing call is expected occasionally.
-- `required` -- a missing call is only possible if the server does not actually enforce tool calls.
-- `none` -- tools are present but the model is forbidden from calling them, so a `client_tool_call` turn **always** produces no tool call. With the default `error_stop`, that turn is marked **errored** and the remaining turns are cancelled. Use `ignore_continue` if you intentionally pair `tool_choice=none` with tool-call turns; the turn then completes with `tool_call_count=0`.
+This setting applies whenever a `client_tool_call` request produces no tool calls, regardless of the configured `tool_choice`.
 
 How each behavior handles a missing call:
 
