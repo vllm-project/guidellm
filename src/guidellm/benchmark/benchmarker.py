@@ -19,6 +19,7 @@ import uuid
 from abc import ABC
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
 from types import TracebackType
 from typing import Any, Generic
 
@@ -54,10 +55,26 @@ from guidellm.utils.singleton import ThreadSafeSingletonMixin
 __all__ = [
     "DEFAULT_LIVE_RESPONSE_QUEUE_SIZE",
     "Benchmarker",
+    "ensure_not_in_live_response_callback",
     "validate_live_response_options",
 ]
 
 DEFAULT_LIVE_RESPONSE_QUEUE_SIZE: int = 256
+_in_live_response_callback: ContextVar[bool] = ContextVar(
+    "in_live_response_callback", default=False
+)
+
+
+def ensure_not_in_live_response_callback() -> None:
+    """Reject a nested benchmark before it can block on the current run's lock.
+
+    :raises RuntimeError: If called from a live-response callback
+    """
+    if _in_live_response_callback.get():
+        raise RuntimeError(
+            "Cannot start a benchmark from a live response callback. "
+            "Start the follow-up benchmark after the current run returns."
+        )
 
 
 def _is_async_callable(callback: Any) -> bool:
@@ -183,7 +200,11 @@ class _LiveResponseDispatcher:
         self._task = None
 
     async def _invoke_callback(self, item: Any) -> None:
-        await self._callback(item)
+        token = _in_live_response_callback.set(True)
+        try:
+            await self._callback(item)
+        finally:
+            _in_live_response_callback.reset(token)
 
     async def _cancel_callback_task(self, callback_task: asyncio.Task[None]) -> None:
         if callback_task.done():
@@ -194,9 +215,9 @@ class _LiveResponseDispatcher:
         except asyncio.CancelledError:
             pass
         except Exception as cleanup_err:  # noqa: BLE001
-            logger.opt(exception=True).error(
+            logger.error(
                 "Error in live response callback during cancellation: {}",
-                cleanup_err,
+                type(cleanup_err).__name__,
             )
 
     async def _run(self) -> None:
@@ -216,13 +237,9 @@ class _LiveResponseDispatcher:
                 if self._cancelling:
                     await self._cancel_callback_task(callback_task)
                     return
-                logger.opt(exception=True).error(
-                    "Live response callback raised CancelledError: {}", err
-                )
+                logger.error("Error in live response callback: {}", type(err).__name__)
             except Exception as err:  # noqa: BLE001
-                logger.opt(exception=True).error(
-                    "Error in live response callback: {}", err
-                )
+                logger.error("Error in live response callback: {}", type(err).__name__)
 
 
 @contextlib.asynccontextmanager
@@ -252,6 +269,11 @@ class Benchmarker(
     consistent state management across concurrent operations while supporting multiple
     scheduling strategies and execution environments.
     """
+
+    def __init__(self) -> None:
+        """Initialize the benchmarker outside any live-response callback."""
+        ensure_not_in_live_response_callback()
+        super().__init__()
 
     async def run(
         self,
@@ -316,8 +338,10 @@ class Benchmarker(
         :yield: Compiled benchmark result for each strategy execution
         :raises TypeError: If ``on_response`` is provided and is not async
         :raises ValueError: If ``on_response_queue_size`` is less than 1
+        :raises RuntimeError: If a live-response callback tries to start a benchmark
         :raises Exception: If benchmark execution or compilation fails
         """
+        ensure_not_in_live_response_callback()
         validate_live_response_options(on_response, on_response_queue_size)
 
         with self.thread_lock:

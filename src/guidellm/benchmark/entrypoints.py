@@ -20,6 +20,7 @@ from guidellm.backends import Backend
 from guidellm.benchmark.benchmarker import (
     DEFAULT_LIVE_RESPONSE_QUEUE_SIZE,
     Benchmarker,
+    ensure_not_in_live_response_callback,
     validate_live_response_options,
 )
 from guidellm.benchmark.outputs import (
@@ -595,9 +596,12 @@ async def benchmark_generative_text(  # noqa: C901
           callables are rejected upfront with :class:`TypeError`; offload
           blocking synchronous or CPU-bound work inside the callback using
           ``asyncio.to_thread(...)`` so the event loop stays responsive.
+          Start any follow-up benchmark from the calling code after this call returns.
         - **Payload isolation & sampling**: Live responses retain full request
           and response payloads even when ``metrics.sample_size`` restricts
           report retention, and mutating them cannot affect the compiled report.
+          If a live payload cannot be copied, its request still contributes
+          to the final report.
         - **Slow-consumer handling**: Pending responses are buffered in a
           bounded FIFO queue of capacity ``on_response_queue_size``. When full,
           newly arriving live responses are dropped (with a warning on first
@@ -619,7 +623,9 @@ async def benchmark_generative_text(  # noqa: C901
         results
     :raises TypeError: If ``on_response`` is provided and is not an async callable
     :raises ValueError: If ``on_response_queue_size`` is less than 1
+    :raises RuntimeError: If called from a live-response callback
     """
+    ensure_not_in_live_response_callback()
     validate_live_response_options(on_response, on_response_queue_size)
 
     trackers: list[

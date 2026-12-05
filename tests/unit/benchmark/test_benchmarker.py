@@ -1076,8 +1076,8 @@ async def test_full_queue_skips_live_payload_construction_and_deep_copy(
 
 @pytest.mark.regression
 @pytest.mark.asyncio
-async def test_on_response_exception_is_logged_and_isolated(monkeypatch, logot: Logot):
-    """Callback errors are logged and do not abort the benchmark or drop later items.
+async def test_on_response_exception_is_logged_and_isolated(monkeypatch):
+    """Callback errors omit payloads and do not abort the benchmark.
 
     ## WRITTEN BY AI ##
     """
@@ -1085,7 +1085,7 @@ async def test_on_response_exception_is_logged_and_isolated(monkeypatch, logot: 
 
     async def on_response(item: GenerativeLiveResponse) -> None:
         if item.stats.request_id == "req-1":
-            raise RuntimeError("sink boom")
+            raise RuntimeError(item.stats.output)
         delivered.append(item.stats.request_id)
 
     strategy = SynchronousStrategy()
@@ -1104,26 +1104,35 @@ async def test_on_response_exception_is_logged_and_isolated(monkeypatch, logot: 
 
     monkeypatch.setattr(module, "Scheduler", Mock(return_value=Mock(run=schedule)))
 
-    benchmarks = [
-        bench
-        async for bench in module.Benchmarker().run(
-            accumulator_class=GenerativeBenchmarkAccumulator,
-            benchmark_class=GenerativeBenchmark,
-            requests=[],
-            backend=Mock(info={}),
-            profile=profile,
-            environment=Mock(info={}),
-            warmup=TransientPhaseConfig(),
-            cooldown=TransientPhaseConfig(),
-            progress=_make_progress_mock(),
-            on_response=on_response,
-        )
-    ]
+    messages: list[str] = []
+    sink = module.logger.add(
+        messages.append, level="ERROR", format="{message}", diagnose=True
+    )
+    try:
+        benchmarks = [
+            bench
+            async for bench in module.Benchmarker().run(
+                accumulator_class=GenerativeBenchmarkAccumulator,
+                benchmark_class=GenerativeBenchmark,
+                requests=[],
+                backend=Mock(info={}),
+                profile=profile,
+                environment=Mock(info={}),
+                warmup=TransientPhaseConfig(),
+                cooldown=TransientPhaseConfig(),
+                progress=_make_progress_mock(),
+                on_response=on_response,
+            )
+        ]
+    finally:
+        module.logger.remove(sink)
 
     assert len(benchmarks) == 1
     assert delivered == ["req-2"]
     assert len(benchmarks[0].requests.successful) == 2
-    logot.assert_logged(logged.error("Error in live response callback: sink boom"))
+    assert [message.strip() for message in messages] == [
+        "Error in live response callback: RuntimeError"
+    ]
 
 
 @pytest.mark.regression
@@ -1193,9 +1202,7 @@ async def test_callback_originated_cancelled_error_does_not_cancel_benchmark(
     assert len(benchmarks) == 1
     assert delivered == ["req-2", "req-3"]
     assert len(benchmarks[0].requests.successful) == 3
-    logot.assert_logged(
-        logged.error("Live response callback raised CancelledError: %s")
-    )
+    logot.assert_logged(logged.error("Error in live response callback: CancelledError"))
 
 
 @pytest.mark.regression
@@ -1313,11 +1320,12 @@ async def test_on_response_drains_buffered_items_on_scheduler_error(monkeypatch)
 @pytest.mark.regression
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancel_phase", ["during_scheduler", "during_drain"])
+@pytest.mark.parametrize("cleanup_raises", [False, True])
 async def test_benchmark_cancellation_cancels_dispatcher_cleanly(
-    monkeypatch, cancel_phase: str
+    monkeypatch, logot: Logot, cancel_phase: str, cleanup_raises: bool
 ):
     """Cancelling the benchmark task cancels a blocked live-response callback
-    immediately, both while scheduler.run is active and while draining.
+    and logs cleanup failures without exposing exception text.
 
     ## WRITTEN BY AI ##
     """
@@ -1332,6 +1340,8 @@ async def test_benchmark_cancellation_cancels_dispatcher_cleanly(
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             callback_cancelled = True
+            if cleanup_raises:
+                raise RuntimeError("private callback cleanup details") from None
             raise
 
     strategy = SynchronousStrategy()
@@ -1374,6 +1384,12 @@ async def test_benchmark_cancellation_cancels_dispatcher_cleanly(
         await asyncio.wait_for(task, timeout=2.0)
 
     assert callback_cancelled is True
+    if cleanup_raises:
+        logot.assert_logged(
+            logged.error(
+                "Error in live response callback during cancellation: RuntimeError"
+            )
+        )
 
 
 @pytest.mark.regression

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from logot import Logot, logged
 
 from guidellm.benchmark.schemas.accumulator import (
     GenerativeBenchmarkAccumulator,
@@ -380,6 +381,60 @@ class TestLiveResponseCapture:
 
     ## WRITTEN BY AI ##
     """
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        "copy_type", [GenerativeRequestStats, GenerationRequest, GenerationResponse]
+    )
+    def test_failed_live_capture_keeps_request_in_report(
+        self, monkeypatch, logot: Logot, copy_type
+    ):
+        """Account for a completed request even when its live payload cannot be copied.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeBenchmarkAccumulator(config=_make_benchmark_config())
+        request = GenerationRequest(request_id="req-1", columns={"prompt": ["hi"]})
+        response = GenerationResponse(
+            request_id="req-1",
+            request_args=None,
+            text="hello",
+            input_metrics=UsageMetrics(text_tokens=2),
+            output_metrics=UsageMetrics(text_tokens=4),
+        )
+        info = RequestInfo(
+            request_id="req-1",
+            status="completed",
+            timings=_make_terminal_timings(),
+        )
+        state = SchedulerState(
+            start_time=9.0, start_requests_time=10.0, successful_requests=1
+        )
+
+        original_copy = copy_type.model_copy
+
+        def reject_deep_copy(model, *, deep=False):
+            if deep:
+                raise TypeError("cannot copy the live payload")
+            return original_copy(model)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(copy_type, "model_copy", reject_deep_copy)
+            assert (
+                acc.update_estimate(
+                    response, request, info, state, capture_live_response=True
+                )
+                is None
+            )
+
+        report = GenerativeBenchmark.compile(acc, state)
+        assert [sample.request_id for sample in report.requests.successful] == ["req-1"]
+        assert acc.completed_metrics.requests.count == 1
+        assert acc.total_metrics.requests.count == 1
+        assert acc.total_metrics.output_tokens.value_sum == 4
+        logot.assert_logged(
+            logged.warning("Could not capture live response: TypeError")
+        )
 
     @pytest.mark.smoke
     def test_capture_live_response_disabled_by_default(self):

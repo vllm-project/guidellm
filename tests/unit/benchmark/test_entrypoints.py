@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 
 import guidellm.entrypoints as entry
 from guidellm.benchmark import entrypoints as entrypoints_module
-from guidellm.benchmark.benchmarker import Benchmarker
+from guidellm.benchmark.benchmarker import Benchmarker, _LiveResponseDispatcher
 from guidellm.benchmark.entrypoints import (
     LiveResponseCallback,
     resolve_backend,
@@ -16,7 +16,11 @@ from guidellm.benchmark.entrypoints import (
 from guidellm.benchmark.outputs import GenerativeBenchmarkerOutput
 from guidellm.benchmark.profiles import ProfileFactory
 from guidellm.benchmark.progress import BenchmarkerProgress
-from guidellm.benchmark.schemas import GenerativeLiveResponse
+from guidellm.benchmark.schemas import (
+    GenerativeBenchmark,
+    GenerativeBenchmarkAccumulator,
+    GenerativeLiveResponse,
+)
 from guidellm.scheduler import SchedulerState
 from guidellm.schemas import (
     GenerationRequest,
@@ -396,6 +400,52 @@ async def test_entrypoint_forwards_on_response_to_benchmarker():
 
     assert captured.get("on_response") is _callback
     assert captured.get("on_response_queue_size") == 32
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+async def test_live_response_callback_cannot_start_another_benchmark():
+    """Reject nested entrypoint and direct benchmark calls before initialization.
+
+    ## WRITTEN BY AI ##
+    """
+    args = Mock(spec=BenchmarkScenario)
+    benchmarker = Benchmarker()
+    progress = Mock(spec=BenchmarkerProgress)
+    finished = False
+
+    async def on_response(_item: object) -> None:
+        nonlocal finished
+        with pytest.raises(RuntimeError, match="from a live response callback"):
+            await entrypoints_module.benchmark_generative_text(args=args)
+        with pytest.raises(RuntimeError, match="from a live response callback"):
+            Benchmarker()
+        run = benchmarker.run(
+            accumulator_class=GenerativeBenchmarkAccumulator,
+            benchmark_class=GenerativeBenchmark,
+            requests=[],
+            backend=Mock(),
+            profile=Mock(),
+            environment=Mock(),
+            progress=progress,
+            warmup=TransientPhaseConfig(),
+            cooldown=TransientPhaseConfig(),
+        )
+        with pytest.raises(RuntimeError, match="from a live response callback"):
+            await anext(run)
+        finished = True
+
+    with patch.object(
+        entrypoints_module, "resolve_backend", new_callable=AsyncMock
+    ) as resolve:
+        async with _LiveResponseDispatcher(on_response) as dispatcher:
+            dispatcher.enqueue(object())
+        resolve.assert_not_awaited()
+
+    assert finished
+    args.get_benchmarks.assert_not_called()
+    progress.on_initialize.assert_not_called()
+    assert Benchmarker() is benchmarker
 
 
 @pytest.mark.regression

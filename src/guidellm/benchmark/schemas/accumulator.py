@@ -21,6 +21,7 @@ from pydantic import Field
 
 from guidellm.benchmark.schemas.base import BenchmarkAccumulator, BenchmarkConfig
 from guidellm.benchmark.schemas.live import GenerativeLiveResponse
+from guidellm.logger import logger
 from guidellm.scheduler import SchedulerState
 from guidellm.schemas import (
     GenerationRequest,
@@ -686,8 +687,6 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
         request: GenerationRequest,
         info: RequestInfo,
         prefer_response_metrics: bool,
-        *,
-        preserve_stats: bool = False,
     ) -> GenerativeRequestStats:
         """
         Record request statistics and apply reservoir sampling if configured.
@@ -700,14 +699,17 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
         :param request: Original generation request with input data
         :param info: Request execution information and timing
         :param prefer_response_metrics: Whether to prefer metrics from response
-        :param preserve_stats: Whether to return an isolated deep copy of the
-            compiled statistics captured before ``sample_size`` stripping or
-            future reservoir eviction mutates the stored instance
         :return: Compiled request statistics
         """
         stats = self.compile_stats(response, request, info, prefer_response_metrics)
-        returned_stats = stats.model_copy(deep=True) if preserve_stats else stats
+        self.record_stats(stats)
+        return stats
 
+    def record_stats(self, stats: GenerativeRequestStats) -> None:
+        """Store compiled statistics and apply the configured sampling policy.
+
+        :param stats: Precompiled statistics for the completed request
+        """
         current_index = len(self.requests_stats)
         self.requests_stats.append(stats)
 
@@ -737,8 +739,6 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             replace_index = random.randrange(len(self.samples))
             self.clear_stats_data(self.samples[replace_index])
             self.samples[replace_index] = current_index
-
-        return returned_stats
 
     def clear_stats_data(self, stats: GenerativeRequestStats | int):
         if isinstance(stats, int):
@@ -903,8 +903,8 @@ class GenerativeBenchmarkAccumulator(
         :param scheduler_state: Current scheduler state for phase tracking
         :param capture_live_response: Whether to build and return an isolated
             :class:`GenerativeLiveResponse` for recorded terminal requests
-        :return: :class:`GenerativeLiveResponse` when ``capture_live_response`` is
-            True and the request reached a recorded terminal state; otherwise None
+        :return: The live response for a terminal request when capture is enabled
+            and succeeds; otherwise None
         """
         self.timings.update_estimate(info, scheduler_state, self.config)
         duration = self.timings.duration
@@ -932,27 +932,35 @@ class GenerativeBenchmarkAccumulator(
             # Do not include in requests or metrics
             return None
 
-        stats = requests_accumulator.update_estimate(
+        stats = requests_accumulator.compile_stats(
             response,
             request,
             info,
             self.config.prefer_response_metrics,
-            preserve_stats=capture_live_response,
         )
+        # Sampling clears payload fields by assignment. Keep their references
+        # until accounting is complete, then isolate the payload for delivery.
+        live_stats = stats.model_copy() if capture_live_response else None
+        requests_accumulator.record_stats(stats)
         metrics_accumulator.update_estimate(stats, duration)
         self.total_metrics.update_estimate(stats, duration)
         self.scheduler_metrics.update_estimate(scheduler_state, stats)
 
-        if not capture_live_response:
+        if live_stats is None:
             return None
-
-        return GenerativeLiveResponse(
-            benchmark_id=self.config.id_,
-            run_id=self.config.run_id,
-            run_index=self.config.run_index,
-            stats=stats,
-            request=GenerativeRequestsAccumulator.extract_request(request).model_copy(
-                deep=True
-            ),
-            response=response.model_copy(deep=True) if response is not None else None,
-        )
+        try:
+            return GenerativeLiveResponse(
+                benchmark_id=self.config.id_,
+                run_id=self.config.run_id,
+                run_index=self.config.run_index,
+                stats=live_stats.model_copy(deep=True),
+                request=GenerativeRequestsAccumulator.extract_request(
+                    request
+                ).model_copy(deep=True),
+                response=response.model_copy(deep=True)
+                if response is not None
+                else None,
+            )
+        except Exception as err:  # noqa: BLE001
+            logger.warning("Could not capture live response: {}", type(err).__name__)
+            return None
