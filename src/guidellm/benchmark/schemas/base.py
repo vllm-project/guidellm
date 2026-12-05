@@ -147,6 +147,17 @@ class BenchmarkAccumulator(StandardBaseDict, ABC, Generic[RequestT, ResponseT]):
         description="Benchmark execution configuration and constraints",
     )
 
+    def is_live_response_update(self, info: RequestInfo) -> bool:
+        """
+        Return whether ``info`` represents a recorded terminal update eligible
+        for live response export.
+
+        :param info: Request timing, status, and execution metadata
+        :return: True when the update produces a live response payload
+        """
+        _ = info
+        return False
+
     @abstractmethod
     def update_estimate(
         self,
@@ -154,7 +165,9 @@ class BenchmarkAccumulator(StandardBaseDict, ABC, Generic[RequestT, ResponseT]):
         request: RequestT,
         info: RequestInfo,
         scheduler_state: SchedulerState,
-    ):
+        *,
+        capture_live_response: bool = False,
+    ) -> Any:
         """
         Incrementally update metrics with completed request data.
 
@@ -162,6 +175,11 @@ class BenchmarkAccumulator(StandardBaseDict, ABC, Generic[RequestT, ResponseT]):
         :param request: Request instance submitted to backend
         :param info: Request timing, status, and execution metadata
         :param scheduler_state: Current scheduler state with queue and concurrency info
+        :param capture_live_response: Whether to construct and return an isolated
+            live-response payload for terminal requests before report sampling
+            clears stored request/response fields
+        :return: Live response payload when ``capture_live_response`` is True and
+            the request reached a recorded terminal state; otherwise None
         """
         ...
 

@@ -12,12 +12,17 @@ validation, data preprocessing, profile constraints, and output format specifica
 from __future__ import annotations
 
 import warnings
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TypeAlias, TypeVar
 
 from guidellm.backends import Backend
-from guidellm.benchmark.benchmarker import Benchmarker
+from guidellm.benchmark.benchmarker import (
+    DEFAULT_LIVE_RESPONSE_QUEUE_SIZE,
+    Benchmarker,
+    ensure_not_in_live_response_callback,
+    validate_live_response_options,
+)
 from guidellm.benchmark.outputs import (
     GenerativeBenchmarkerConsole,
     GenerativeBenchmarkerOutput,
@@ -33,6 +38,7 @@ from guidellm.benchmark.schemas import (
     GenerativeBenchmark,
     GenerativeBenchmarkAccumulator,
     GenerativeBenchmarksReport,
+    GenerativeLiveResponse,
 )
 from guidellm.collectors import CollectorProcess
 from guidellm.data import (
@@ -64,9 +70,13 @@ from guidellm.utils.mixins import InfoMixin
 from guidellm.utils.registry import RegistryMixin
 
 __all__ = [
+    "LiveResponseCallback",
     "benchmark_generative_text",
     "reimport_benchmarks_report",
 ]
+
+LiveResponseCallback: TypeAlias = Callable[[GenerativeLiveResponse], Awaitable[Any]]
+"""Asynchronous callback invoked with each live benchmark response."""
 
 
 # Helper Functions
@@ -561,6 +571,8 @@ async def benchmark_generative_text(  # noqa: C901
     args: BenchmarkScenario,
     progress: bool = True,
     console: Console | None = None,
+    on_response: LiveResponseCallback | None = None,
+    on_response_queue_size: int = DEFAULT_LIVE_RESPONSE_QUEUE_SIZE,
     **constraints: str | ConstraintInitializer | Any,
 ) -> tuple[GenerativeBenchmarksReport, list[tuple[str, Any]]]:
     """
@@ -574,10 +586,48 @@ async def benchmark_generative_text(  # noqa: C901
     :param args: Scenario configuration for the benchmark execution
     :param progress: Progress tracker for benchmark execution, or None for no tracking
     :param console: Console instance for status reporting, or None for silent operation
+    :param on_response: Optional asynchronous callback (``async def`` function or
+        callable with ``async def __call__``) receiving an isolated deep-copied
+        :class:`GenerativeLiveResponse` for each finished request (completed,
+        errored, or started-then-cancelled) as it arrives during execution.
+
+        - **Execution context**: Invoked sequentially in FIFO order on a
+          dedicated task in the benchmark's asyncio event loop. Synchronous
+          callables are rejected upfront with :class:`TypeError`; offload
+          blocking synchronous or CPU-bound work inside the callback using
+          ``asyncio.to_thread(...)`` so the event loop stays responsive.
+          Start any follow-up benchmark from the calling code after this call returns.
+        - **Payload isolation & sampling**: Live responses retain full request
+          and response payloads even when ``metrics.sample_size`` restricts
+          report retention, and mutating them cannot affect the compiled report.
+          If a live payload cannot be copied, its request still contributes
+          to the final report.
+        - **Slow-consumer handling**: Pending responses are buffered in a
+          bounded FIFO queue of capacity ``on_response_queue_size``. When full,
+          newly arriving live responses are dropped (with a warning on first
+          drop and a summary warning when the sub-benchmark finishes) rather
+          than blocking scheduler draining or distorting benchmark timings. All
+          buffered responses are drained before each sub-benchmark completes;
+          dropped live events never affect the final report or metrics.
+        - **Failure & cancellation semantics**: Exceptions and
+          :class:`asyncio.CancelledError` raised by the callback itself are
+          logged and isolated so subsequent responses and the final report still
+          complete. Cancelling the benchmark task itself cancels the live
+          dispatcher immediately without waiting to drain pending callbacks and
+          propagates :class:`asyncio.CancelledError`.
+    :param on_response_queue_size: Maximum number of pending live responses
+        buffered when ``on_response`` cannot keep up with incoming completions
+        (must be an integer >= 1, defaults to ``256``)
     :param constraints: Additional constraint initializers for benchmark limits
-    :return: Tuple of GenerativeBenchmarksReport and dictionary of output format
+    :return: Tuple of GenerativeBenchmarksReport and list of output format
         results
+    :raises TypeError: If ``on_response`` is provided and is not an async callable
+    :raises ValueError: If ``on_response_queue_size`` is less than 1
+    :raises RuntimeError: If called from a live-response callback
     """
+    ensure_not_in_live_response_callback()
+    validate_live_response_options(on_response, on_response_queue_size)
+
     trackers: list[
         BenchmarkerProgress[GenerativeBenchmarkAccumulator, GenerativeBenchmark]
     ] = [GenerativeLoggingBenchmarkerProgress()]
@@ -654,6 +704,8 @@ async def benchmark_generative_text(  # noqa: C901
             confidence=metrics_args.confidence,
             warnings=metrics_args.warnings,
             collectors=collectors,
+            on_response=on_response,
+            on_response_queue_size=on_response_queue_size,
         ):
             # Completed benchmark
             if benchmark:
