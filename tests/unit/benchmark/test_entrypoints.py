@@ -5,12 +5,26 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import guidellm.entrypoints as entry
 from guidellm.benchmark import entrypoints as entrypoints_module
 from guidellm.benchmark.benchmarker import Benchmarker
-from guidellm.benchmark.entrypoints import resolve_backend, resolve_output_formats
+from guidellm.benchmark.entrypoints import (
+    LiveResponseCallback,
+    resolve_backend,
+    resolve_output_formats,
+)
 from guidellm.benchmark.outputs import GenerativeBenchmarkerOutput
 from guidellm.benchmark.profiles import ProfileFactory
 from guidellm.benchmark.progress import BenchmarkerProgress
+from guidellm.benchmark.schemas import GenerativeLiveResponse
+from guidellm.scheduler import SchedulerState
+from guidellm.schemas import (
+    GenerationRequest,
+    GenerationResponse,
+    RequestInfo,
+    RequestTimings,
+    UsageMetrics,
+)
 from guidellm.schemas.backends import (
     OpenAIHTTPBackendArgs,
     VLLMPythonAsyncBackendArgs,
@@ -314,3 +328,374 @@ async def test_entrypoint_passes_configured_objectives_to_benchmarker():
         await entrypoints_module.benchmark_generative_text(args=args)
 
     assert captured.get("slo") == slo
+
+
+@pytest.mark.smoke
+@pytest.mark.asyncio
+async def test_entrypoint_forwards_on_response_to_benchmarker():
+    """
+    Forward on_response and on_response_queue_size from benchmark_generative_text
+    to Benchmarker.run.
+
+    ## WRITTEN BY AI ##
+    """
+    captured: dict = {}
+
+    async def _fake_run(self, **kwargs):
+        captured.update(kwargs)
+        return
+        yield  # pragma: no cover - makes this an async generator
+
+    async def _callback(item: GenerativeLiveResponse) -> None:
+        _ = item
+
+    args = BenchmarkScenario(
+        spec=BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "data": [
+                    {"kind": "synthetic_text", "prompt_tokens": 8, "output_tokens": 8}
+                ],
+                "profile": {"kind": "synchronous"},
+                "outputs": [],
+            }
+        )
+    )
+
+    with (
+        patch.object(entrypoints_module.Benchmarker, "run", _fake_run),
+        patch.object(
+            entrypoints_module,
+            "resolve_backend",
+            AsyncMock(return_value=(MagicMock(), "model")),
+        ),
+        patch.object(
+            entrypoints_module, "resolve_tokenizer", AsyncMock(return_value=None)
+        ),
+        patch.object(
+            entrypoints_module,
+            "create_data_loader",
+            AsyncMock(return_value=MagicMock()),
+        ),
+        patch.object(
+            entrypoints_module, "resolve_profile", AsyncMock(return_value=MagicMock())
+        ),
+        patch.object(
+            entrypoints_module, "resolve_output_formats", AsyncMock(return_value=[])
+        ),
+    ):
+        await entrypoints_module.benchmark_generative_text(
+            args=args,
+            progress=False,
+            on_response=_callback,
+            on_response_queue_size=32,
+        )
+
+    assert captured.get("on_response") is _callback
+    assert captured.get("on_response_queue_size") == 32
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+async def test_entrypoint_rejects_sync_on_response_before_resolving_backend():
+    """
+    benchmark_generative_text rejects synchronous on_response callbacks eagerly
+    before initializing the backend.
+
+    ## WRITTEN BY AI ##
+    """
+    resolve_backend_mock = AsyncMock()
+    args = BenchmarkScenario(
+        spec=BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "data": [
+                    {"kind": "synthetic_text", "prompt_tokens": 8, "output_tokens": 8}
+                ],
+                "profile": {"kind": "synchronous"},
+                "outputs": [],
+            }
+        )
+    )
+
+    with (
+        patch.object(entrypoints_module, "resolve_backend", resolve_backend_mock),
+        pytest.raises(TypeError, match="async callable"),
+    ):
+        await entrypoints_module.benchmark_generative_text(
+            args=args,
+            progress=False,
+            on_response=lambda item: None,  # type: ignore[arg-type]
+        )
+
+    resolve_backend_mock.assert_not_awaited()
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "invalid_size",
+    [0, -1, True, False, 1.5, float("inf"), float("nan")],
+)
+async def test_entrypoint_rejects_invalid_on_response_queue_size(invalid_size):
+    """
+    benchmark_generative_text rejects invalid on_response_queue_size eagerly.
+
+    ## WRITTEN BY AI ##
+    """
+    resolve_backend_mock = AsyncMock()
+    args = BenchmarkScenario(
+        spec=BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "data": [
+                    {"kind": "synthetic_text", "prompt_tokens": 8, "output_tokens": 8}
+                ],
+                "profile": {"kind": "synchronous"},
+                "outputs": [],
+            }
+        )
+    )
+
+    with (
+        patch.object(entrypoints_module, "resolve_backend", resolve_backend_mock),
+        pytest.raises(ValueError, match="on_response_queue_size"),
+    ):
+        await entrypoints_module.benchmark_generative_text(
+            args=args,
+            progress=False,
+            on_response_queue_size=invalid_size,
+        )
+
+    resolve_backend_mock.assert_not_awaited()
+
+
+@pytest.mark.sanity
+@pytest.mark.asyncio
+async def test_benchmark_generative_text_streams_live_responses_with_sample_size_zero():
+    """
+    benchmark_generative_text streams full GenerativeLiveResponse payloads even
+    when metrics.sample_size is 0, while the compiled report strips stored outputs.
+
+    ## WRITTEN BY AI ##
+    """
+    received: list[GenerativeLiveResponse] = []
+
+    async def _on_response(item: GenerativeLiveResponse) -> None:
+        received.append(item)
+
+    async def _fake_scheduler_run(self, **kwargs):
+        _ = (self, kwargs)
+        request = GenerationRequest(
+            request_id="req-live-1",
+            columns={"text_column": ["Hello?"], "ref": ["World!"]},
+        )
+        response = GenerationResponse(
+            request_id="req-live-1",
+            request_args='{"prompt": "Hello?"}',
+            text="World!",
+            input_metrics=UsageMetrics(text_tokens=2),
+            output_metrics=UsageMetrics(text_tokens=2),
+        )
+        info = RequestInfo(
+            request_id="req-live-1",
+            status="completed",
+            timings=RequestTimings(
+                queued=9.7,
+                dequeued=9.8,
+                scheduled_at=9.85,
+                resolve_start=9.9,
+                request_start=9.9,
+                first_token_iteration=9.95,
+                first_output_token_iteration=9.95,
+                last_token_iteration=10.0,
+                token_iterations=2,
+                request_end=10.0,
+                resolve_end=10.0,
+                finalized=10.01,
+            ),
+        )
+        state = SchedulerState(
+            start_time=9.0,
+            start_requests_time=9.9,
+            processed_requests=1,
+            successful_requests=1,
+        )
+        yield response, request, info, state
+
+    args = BenchmarkScenario(
+        spec=BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "data": [
+                    {"kind": "synthetic_text", "prompt_tokens": 8, "output_tokens": 8}
+                ],
+                "profile": {"kind": "synchronous"},
+                "metrics": {"kind": "generative", "sample_size": 0},
+                "outputs": [],
+            }
+        )
+    )
+    backend = MagicMock(info={})
+    loader = MagicMock(info={})
+
+    with (
+        patch.object(
+            entrypoints_module,
+            "resolve_backend",
+            AsyncMock(return_value=(backend, "model")),
+        ),
+        patch.object(
+            entrypoints_module, "resolve_tokenizer", AsyncMock(return_value=None)
+        ),
+        patch.object(
+            entrypoints_module,
+            "create_data_loader",
+            AsyncMock(return_value=loader),
+        ),
+        patch("guidellm.benchmark.benchmarker.Scheduler.run", _fake_scheduler_run),
+    ):
+        report, output_results = await entrypoints_module.benchmark_generative_text(
+            args=args,
+            progress=False,
+            on_response=_on_response,
+        )
+
+    assert output_results == []
+    assert len(report.benchmarks) == 1
+    assert len(received) == 1
+    live = received[0]
+    assert live.benchmark_id == report.benchmarks[0].config.id_
+    assert live.run_id == report.benchmarks[0].config.run_id
+    assert live.run_index == 0
+    assert live.stats.output == "World!"
+    assert live.stats.request_args == '{"prompt": "Hello?"}'
+    assert live.request.columns == {"text_column": ["Hello?"], "ref": ["World!"]}
+    assert live.response is not None
+    assert live.response.text == "World!"
+    assert report.benchmarks[0].requests.successful[0].output is None
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+async def test_benchmark_generative_text_isolates_callback_mutations_from_report():
+    """
+    Mutating timings and output_metrics inside on_response leaves the final
+    compiled GenerativeBenchmarksReport unchanged.
+
+    ## WRITTEN BY AI ##
+    """
+
+    async def _mutating_callback(item: GenerativeLiveResponse) -> None:
+        item.stats.info.timings.request_end = 999.0
+        item.stats.output_metrics.text_tokens = 9999
+
+    async def _fake_scheduler_run(self, **kwargs):
+        _ = (self, kwargs)
+        request = GenerationRequest(
+            request_id="req-iso-1",
+            columns={"text_column": ["Hello"]},
+        )
+        response = GenerationResponse(
+            request_id="req-iso-1",
+            request_args='{"prompt": "Hello"}',
+            text="Hi",
+            input_metrics=UsageMetrics(text_tokens=3),
+            output_metrics=UsageMetrics(text_tokens=5),
+        )
+        info = RequestInfo(
+            request_id="req-iso-1",
+            status="completed",
+            timings=RequestTimings(
+                queued=9.7,
+                dequeued=9.8,
+                scheduled_at=9.85,
+                resolve_start=9.9,
+                request_start=9.9,
+                first_token_iteration=9.95,
+                first_output_token_iteration=9.95,
+                last_token_iteration=10.5,
+                token_iterations=5,
+                request_end=10.5,
+                resolve_end=10.5,
+                finalized=10.51,
+            ),
+        )
+        state = SchedulerState(
+            start_time=9.0,
+            start_requests_time=9.9,
+            processed_requests=1,
+            successful_requests=1,
+        )
+        yield response, request, info, state
+
+    args = BenchmarkScenario(
+        spec=BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "data": [
+                    {"kind": "synthetic_text", "prompt_tokens": 8, "output_tokens": 8}
+                ],
+                "profile": {"kind": "synchronous"},
+                "outputs": [],
+            }
+        )
+    )
+    backend = MagicMock(info={})
+    loader = MagicMock(info={})
+
+    with (
+        patch.object(
+            entrypoints_module,
+            "resolve_backend",
+            AsyncMock(return_value=(backend, "model")),
+        ),
+        patch.object(
+            entrypoints_module, "resolve_tokenizer", AsyncMock(return_value=None)
+        ),
+        patch.object(
+            entrypoints_module,
+            "create_data_loader",
+            AsyncMock(return_value=loader),
+        ),
+        patch("guidellm.benchmark.benchmarker.Scheduler.run", _fake_scheduler_run),
+    ):
+        report, _ = await entrypoints_module.benchmark_generative_text(
+            args=args,
+            progress=False,
+            on_response=_mutating_callback,
+        )
+
+    sample = report.benchmarks[0].requests.successful[0]
+    assert sample.info.timings.request_end == 10.5
+    assert sample.request_latency == pytest.approx(0.6)
+    assert sample.output_metrics.text_tokens == 5
+
+
+@pytest.mark.smoke
+def test_guidellm_entrypoints_lazily_exports_live_response_types():
+    """
+    guidellm.entrypoints exposes GenerativeLiveResponse and LiveResponseCallback.
+
+    ## WRITTEN BY AI ##
+    """
+    assert entry.GenerativeLiveResponse is GenerativeLiveResponse
+    assert entry.LiveResponseCallback is LiveResponseCallback
+    assert (
+        entry.benchmark_generative_text is entrypoints_module.benchmark_generative_text
+    )
