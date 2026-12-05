@@ -312,57 +312,47 @@ def graph_max_timestamp(graph: ConversationGraphData) -> float:
     )
 
 
-def derive_requeue_delays(  # noqa: C901
+def derive_requeue_delays(
     graph: ConversationGraphData,
 ) -> ConversationGraphData:
-    """Set parent turns' ``requeue_delay_column`` from recorded turn gaps.
-
-    The DAG applies a completed parent's delay to its children, so each gap is
-    written on the parent turn. A gap is measured from the latest recorded
-    parent end (``relative_timestamp + request_duration``) to the child's
-    ``relative_timestamp``. Only positive gaps are stored because
-    ``RequestSettings.requeue_delay`` requires a value greater than zero. When a
-    parent has several children, the smallest positive gap is kept so a fork
-    does not serialize more than the trace did.
-
-    Runs after wait caps, packing, and time scaling so the derived value matches
-    the emitted timeline.
+    """Derive parent delays from recorded gaps, preserving explicit delays.
 
     :param graph: Conversation whose turns may receive derived delays
     :return: The same graph, after any delay columns are written
     """
     turns_by_id = {turn.node_id: turn for turn in graph.turns}
-    gaps_by_parent: dict[str, list[float]] = {}
+    gaps_by_parent: dict[str, float] = {}
+
     for child in graph.turns:
-        if not child.parents:
-            continue
         child_timestamp = _turn_timestamp(child)
-        if child_timestamp is None:
+        if not child.parents or child_timestamp is None:
             continue
-        parent_ends: list[tuple[ConversationTurnData, float]] = []
-        for parent_ref in child.parents:
-            parent = turns_by_id.get(parent_ref.parent_node_id)
-            if parent is None:
-                continue
-            parent_timestamp = _turn_timestamp(parent)
-            if parent_timestamp is None:
-                continue
-            parent_ends.append((parent, parent_timestamp + _turn_duration(parent)))
+
+        parent_ends = [
+            (parent, timestamp + _turn_duration(parent))
+            for ref in child.parents
+            if (parent := turns_by_id.get(ref.parent_node_id)) is not None
+            and (timestamp := _turn_timestamp(parent)) is not None
+        ]
         if not parent_ends:
             continue
+
         gap = child_timestamp - max(end for _, end in parent_ends)
         if gap <= 0.0:
             continue
-        for parent, _ in parent_ends:
-            gaps_by_parent.setdefault(parent.node_id, []).append(gap)
 
-    for node_id, gaps in gaps_by_parent.items():
+        for parent, _ in parent_ends:
+            previous = gaps_by_parent.get(parent.node_id, gap)
+            gaps_by_parent[parent.node_id] = min(previous, gap)
+
+    for node_id, gap in gaps_by_parent.items():
         parent = turns_by_id[node_id]
-        if "requeue_delay_column" in parent.columns:
-            continue
-        if parent.settings is not None and parent.settings.requeue_delay is not None:
-            continue
-        parent.columns["requeue_delay_column"] = [min(gaps)]
+        has_explicit_delay = "requeue_delay_column" in parent.columns or (
+            parent.settings is not None and parent.settings.requeue_delay is not None
+        )
+        if not has_explicit_delay:
+            parent.columns["requeue_delay_column"] = [gap]
+
     return graph
 
 

@@ -6,10 +6,10 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from datasets import Dataset, IterableDataset
 from faker import Faker
 from pydantic import ValidationError
 
+from datasets import Dataset, IterableDataset
 from guidellm.data.deserializers import (
     DataNotSupportedError,
     DatasetDeserializerFactory,
@@ -1040,13 +1040,13 @@ class TestTraceDerivedRequeueDelay:
         """
         source = trace_file_source(write_trace(tmp_path, ""))
         config = MinimalTraceFormatArgs(kind="trace_synthetic", source=source)
-        assert config.derive_requeue_delay is True
+        assert config.calculate_requeue_delay is True
         assert (
             MinimalTraceFormatArgs(
                 kind="trace_synthetic",
                 source=source,
-                derive_requeue_delay=False,
-            ).derive_requeue_delay
+                calculate_requeue_delay=False,
+            ).calculate_requeue_delay
             is False
         )
 
