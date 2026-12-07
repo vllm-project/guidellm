@@ -140,11 +140,7 @@ class TransientPhaseConfig(StandardBaseModel):
         )
         duration_transition_time: float | None = None
         request_transition_time: float | None = None
-        start_time = (
-            state.start_requests_time
-            if state.start_requests_time is not None
-            else state.start_time
-        )
+        start_time = state.start_time
 
         # Calculate transition times for the phase based on phase limits and period
         # Potential phases: start (warmup) -> active -> end (cooldown)

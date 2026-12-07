@@ -210,12 +210,12 @@ def make_scheduler_metrics(
     """
     measure_end = measure_start + 10.0
     return SchedulerMetrics(
-        start_time=measure_start - 1.0,
+        schedule_start_time=measure_start - 1.0,
         request_start_time=measure_start,
         measure_start_time=measure_start,
         measure_end_time=measure_end,
         request_end_time=measure_end,
-        end_time=measure_end + 1.0,
+        schedule_end_time=measure_end + 1.0,
         requests_made=StatusBreakdown(
             successful=request_count,
             incomplete=0,
@@ -423,8 +423,8 @@ def make_benchmark(
             environment={},
         ),
         scheduler_state=SchedulerState(
-            start_time=measure_start - 1.0,
-            end_time=measure_start + 11.0,
+            start_scheduling_time=measure_start - 1.0,
+            end_scheduling_time=measure_start + 11.0,
         ),
         scheduler_metrics=make_scheduler_metrics(measure_start, request_count),
         metrics=metrics,

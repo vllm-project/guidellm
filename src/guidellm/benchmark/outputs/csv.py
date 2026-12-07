@@ -477,12 +477,12 @@ class GenerativeBenchmarkerCSV(GenerativeBenchmarkerOutput):
         :param values: List of values to append to
         """
         timing_fields: list[tuple[str, Any]] = [
-            ("Start Time", benchmark.scheduler_metrics.start_time),
+            ("Start Time", benchmark.scheduler_metrics.schedule_start_time),
             ("Request Start Time", benchmark.scheduler_metrics.request_start_time),
             ("Measure Start Time", benchmark.scheduler_metrics.measure_start_time),
             ("Measure End Time", benchmark.scheduler_metrics.measure_end_time),
             ("Request End Time", benchmark.scheduler_metrics.request_end_time),
-            ("End Time", benchmark.scheduler_metrics.end_time),
+            ("End Time", benchmark.scheduler_metrics.schedule_end_time),
         ]
         for field_name, timestamp in timing_fields:
             self._add_field(

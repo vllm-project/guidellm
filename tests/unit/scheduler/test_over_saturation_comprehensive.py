@@ -409,7 +409,7 @@ class TestOverSaturationConstraintIntegration:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=10,
         )
 
@@ -452,7 +452,7 @@ class TestOverSaturationConstraintIntegration:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 processing_requests=10 + second,  # Gradually increasing load
             )
 
@@ -519,7 +519,7 @@ class TestOverSaturationConstraintIntegration:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=500,  # Very high load
         )
 
@@ -646,7 +646,7 @@ class TestOverSaturationConstraintInitializerRobustness:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=10,
         )
 
@@ -705,7 +705,7 @@ class TestOverSaturationEdgeCasesAndRegression:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
 
@@ -815,7 +815,7 @@ class TestOverSaturationEdgeCasesAndRegression:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
 
@@ -882,7 +882,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
         timings = RequestTimings(
@@ -914,7 +914,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
         timings = RequestTimings(
@@ -958,7 +958,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
         timings = RequestTimings(
@@ -986,7 +986,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
         timings = RequestTimings(
@@ -1021,7 +1021,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=10,
         )
 
@@ -1054,7 +1054,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
 
@@ -1089,7 +1089,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
         timings = RequestTimings(
@@ -1120,7 +1120,7 @@ class TestInstantTTFT:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=50,
         )
 

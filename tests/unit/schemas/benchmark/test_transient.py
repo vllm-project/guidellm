@@ -26,7 +26,7 @@ def _run_synchronous(
     :return: Tuple of (measure start, measure end, (start, end) of every request)
     """
     state = SchedulerState(
-        start_time=0.0,
+        start_scheduling_time=0.0,
         progress=SchedulerProgress(
             total_requests=total_requests, remaining_requests=total_requests
         ),
@@ -147,7 +147,7 @@ class TestTransientPhaseConfigRequestTransitions:
         """
         config = TransientPhaseConfig(mode="requests", value=2)
         state = SchedulerState(
-            start_time=0.0,
+            start_scheduling_time=0.0,
             processed_requests=3,
             progress=SchedulerProgress(total_requests=10, remaining_requests=7),
         )
@@ -230,6 +230,8 @@ class TestTransientPhaseConfigDurationTransitions:
             (20.0, "end", 110.0),
             (None, "start", 15.0),
             (None, "end", 95.0),
+            (0.0, "start", 10.0),
+            (0.0, "end", 90.0),
         ],
     )
     def test_compute_transition_uses_request_start_time(
@@ -245,7 +247,7 @@ class TestTransientPhaseConfigDurationTransitions:
         """
         config = TransientPhaseConfig(mode=mode, **phase_size)
         state = SchedulerState(
-            start_time=5.0,
+            start_scheduling_time=5.0,
             start_requests_time=start_requests_time,
             progress=SchedulerProgress(total_duration=100.0),
         )
