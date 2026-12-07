@@ -217,3 +217,44 @@ class TestTransientPhaseConfigRequestTransitions:
         assert _count_measured(measure_start, measure_end, requests) == (
             expected_measured
         )
+
+
+class TestTransientPhaseConfigDurationTransitions:
+    @pytest.mark.regression
+    @pytest.mark.parametrize("mode", ["duration", "prefer_duration"])
+    @pytest.mark.parametrize("phase_size", [{"value": 10.0}, {"percent": 0.1}])
+    @pytest.mark.parametrize(
+        ("start_requests_time", "period", "expected_transition"),
+        [
+            (20.0, "start", 30.0),
+            (20.0, "end", 110.0),
+            (None, "start", 15.0),
+            (None, "end", 95.0),
+        ],
+    )
+    def test_compute_transition_uses_request_start_time(
+        self, mode, phase_size, start_requests_time, period, expected_transition
+    ):
+        """
+        Anchor duration phases to the first request, falling back to scheduler start.
+
+        Use distinct scheduler, first-request, and current-request timestamps so
+        neither scheduler startup overhead nor the current request sets the bounds.
+
+        ## WRITTEN BY AI ##
+        """
+        config = TransientPhaseConfig(mode=mode, **phase_size)
+        state = SchedulerState(
+            start_time=5.0,
+            start_requests_time=start_requests_time,
+            progress=SchedulerProgress(total_duration=100.0),
+        )
+        info = RequestInfo(
+            status="completed",
+            timings=RequestTimings(request_start=40.0, request_end=45.0),
+        )
+
+        active, transition_time = config.compute_transition_time(info, state, period)
+
+        assert active is True
+        assert transition_time == expected_transition
