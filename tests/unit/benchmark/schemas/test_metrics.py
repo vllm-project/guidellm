@@ -2427,3 +2427,100 @@ class TestSchedulerMetricsWorkerLoopLag:
         del payload["worker_loop_lag"]
 
         assert SchedulerMetrics.model_validate(payload).worker_loop_lag.count == 0
+
+
+class TestRequestLatencyWithoutEndTime:
+    """
+    Requests without a request end time are left out of request latency.
+
+    ## WRITTEN BY AI ##
+    """
+
+    @staticmethod
+    def _errored(request_id: str, start: float, end: float | None):
+        """Build an errored request that ended at ``end``, or unknown when None.
+
+        ## WRITTEN BY AI ##
+        """
+        timings = RequestTimings(
+            resolve_start=start,
+            resolve_end=start + 0.5,
+            request_start=start,
+            request_end=end,
+        )
+        return GenerativeRequestStats(
+            request_id=request_id,
+            info=RequestInfo(request_id=request_id, status="errored", timings=timings),
+            input_metrics=UsageMetrics(text_tokens=8),
+            output_metrics=UsageMetrics(),
+        )
+
+    @pytest.mark.regression
+    def test_request_without_end_time_is_not_recorded_as_zero_latency(self):
+        """
+        An errored request with no end time adds no latency sample, so it does
+        not pull the errored and total latency toward zero.
+
+        ## WRITTEN BY AI ##
+        """
+        successful = [
+            _make_non_streamed_request(
+                f"ok-{index}", SCHEDULE_BASE_TIME + index, 0.4, 16
+            )
+            for index in range(3)
+        ]
+        accumulator = _make_accumulator(
+            successful, SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 10.0
+        )
+        accumulator.errored.requests_stats = [
+            self._errored(
+                "measured", SCHEDULE_BASE_TIME + 4.0, SCHEDULE_BASE_TIME + 4.2
+            ),
+            self._errored("unknown-0", SCHEDULE_BASE_TIME + 5.0, None),
+            self._errored("unknown-1", SCHEDULE_BASE_TIME + 6.0, None),
+        ]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        # Every errored request is still counted and windowed by resolve_end.
+        assert metrics.request_totals.errored == 3
+        errored = metrics.request_latency.errored
+        assert errored.count == 1
+        assert errored.min == pytest.approx(0.2)
+        assert errored.mean == pytest.approx(0.2)
+        total = metrics.request_latency.total
+        assert total.count == 4
+        assert total.min == pytest.approx(0.2)
+        assert total.mean == pytest.approx((3 * 0.4 + 0.2) / 4)
+
+    @pytest.mark.regression
+    def test_per_turn_latency_skips_request_without_end_time(self):
+        """
+        The per-turn breakdown also leaves a request without an end time out.
+
+        ## WRITTEN BY AI ##
+        """
+        successful = _make_conversations(n_conversations=2, n_turns=2)
+        unknown = _make_turn_stats(
+            request_id="unknown",
+            conversation_id="c9",
+            turn_index=1,
+            request_start=SCHEDULE_BASE_TIME + 30.0,
+            first_token=SCHEDULE_BASE_TIME + 30.1,
+            request_end=SCHEDULE_BASE_TIME + 30.5,
+            status="errored",
+        )
+        unknown.info.timings.request_end = None
+        accumulator = _make_accumulator(
+            successful, SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 60.0
+        )
+        accumulator.errored.requests_stats = [unknown]
+
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.turns is not None
+        turn = metrics.turns[1]
+        assert turn.request_totals.errored == 1
+        assert turn.request_latency.errored.count == 0
+        assert turn.request_latency.total.count == 2
+        assert turn.request_latency.total.min == pytest.approx(1.0)

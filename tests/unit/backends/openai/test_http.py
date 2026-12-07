@@ -1430,6 +1430,42 @@ async def test_resolve_error_status_keeps_response_body(
 @pytest.mark.regression
 @pytest.mark.asyncio
 @async_timeout(10.0)
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("failure", ["status", "connect"])
+async def test_resolve_failure_records_request_end(
+    httpx2_mock: respx.Router, stream: bool, failure: str
+):
+    """
+    A request that fails after it was sent records when it ended, so its
+    latency is measured rather than missing, streaming or not.
+
+    ## WRITTEN BY AI ##
+    """
+    route = httpx2_mock.route(url="http://test/v1/chat/completions")
+    if failure == "status":
+        route.respond(status_code=500, json={"error": {"message": "boom"}})
+    else:
+        route.side_effect = httpx2.ConnectError("connection refused")
+    backend = _make_backend(target="http://test", model="test-model", stream=stream)
+    request = GenerationRequest(columns={"text_column": ["Hello"]})
+    request_info = RequestInfo(request_id="test-id")
+    await backend.process_startup()
+    try:
+        with pytest.raises(httpx2.HTTPError):
+            async for _ in backend.resolve(request, request_info):
+                pass
+    finally:
+        await backend.process_shutdown()
+
+    timings = request_info.timings
+    assert timings.request_start is not None
+    assert timings.request_end is not None
+    assert timings.request_end >= timings.request_start
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+@async_timeout(10.0)
 async def test_resolve_error_status_truncates_long_body(httpx2_mock: respx.Router):
     """Cap the error body kept in the raised error."""
     httpx2_mock.route(url="http://test/v1/chat/completions").respond(
