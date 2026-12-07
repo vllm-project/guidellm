@@ -158,7 +158,7 @@ class TestWEKATraceFormat:
                 "tool_response_tokens_min",
                 "tool_response_tokens_max",
                 "max_context_len",
-                "derive_requeue_delay",
+                "calculate_requeue_delay",
             ),
             kwargs,
         )
@@ -526,7 +526,9 @@ class TestWEKATraceFormat:
         )
         turns = load_graph_turns(
             next(
-                iter(self.deserialize(deserializer, trace, derive_requeue_delay=False))
+                iter(
+                    self.deserialize(deserializer, trace, calculate_requeue_delay=False)
+                )
             )
         )
 

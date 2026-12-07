@@ -12,10 +12,6 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol
 
 import numpy as np
-from datasets.iterable_dataset import _BaseExamplesIterable
-from faker import Faker
-from transformers import PreTrainedTokenizerBase
-
 from datasets import (
     Dataset,
     DatasetInfo,
@@ -23,6 +19,10 @@ from datasets import (
     IterableDataset,
     Value,
 )
+from datasets.iterable_dataset import _BaseExamplesIterable
+from faker import Faker
+from transformers import PreTrainedTokenizerBase
+
 from guidellm.data.deserializers.deserializer import (
     DataNotSupportedError,
     DatasetDeserializer,

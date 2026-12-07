@@ -438,7 +438,7 @@ class TestOTELTraceFormat:
         trace = write_jsonl(tmp_path, [ibm_session_line("t0", [first, second])])
 
         turns = load_graph_turns(
-            next(iter(deserialize(trace, derive_requeue_delay=False)))
+            next(iter(deserialize(trace, calculate_requeue_delay=False)))
         )
 
         assert all("requeue_delay_column" not in turn.columns for turn in turns)

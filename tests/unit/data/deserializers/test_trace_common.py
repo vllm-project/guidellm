@@ -6,10 +6,10 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+from datasets import Dataset, IterableDataset
 from faker import Faker
 from pydantic import ValidationError
 
-from datasets import Dataset, IterableDataset
 from guidellm.data.deserializers import (
     DataNotSupportedError,
     DatasetDeserializerFactory,
@@ -317,7 +317,7 @@ class TestTraceDatasetDeserializer:
                 "min_concurrent_sessions",
                 "max_concurrent_sessions",
                 "time_scale",
-                "derive_requeue_delay",
+                "calculate_requeue_delay",
                 "copies",
                 "copy_offset",
             ),
