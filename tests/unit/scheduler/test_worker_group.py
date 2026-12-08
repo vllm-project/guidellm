@@ -654,6 +654,9 @@ class TestWorkerGroupStateUpdate:
         update = group_state.update_state()
         assert update.stop_processing
         assert update.stop_queueing
+        assert update.state.start_scheduling_time == start_time
+        assert update.state.end_scheduling_time is not None
+        assert update.state.end_scheduling_time >= start_time
         assert group_state._state.end_processing_time is not None
         assert "max_duration" in group_state._state.end_processing_constraints
 
