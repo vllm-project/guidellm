@@ -13,11 +13,11 @@ from guidellm.data.finalizers.generative import GenerativeRequestFinalizer
 from guidellm.data.schemas.conversation_graph_data import ConversationGraphData
 from guidellm.scheduler.dag import DAGExecutionState
 from guidellm.scheduler.schemas import HistoryContext
-from guidellm.scheduler.schemas.conversation_graph import (
+from guidellm.schemas import GenerationRequest, RequestSettings
+from guidellm.schemas.conversation.generative import (
     GenerativeConversationGraph,
     GenerativeConversationNode,
 )
-from guidellm.schemas import GenerationRequest, RequestSettings
 from guidellm.schemas.data import (
     BranchSpec,
     GenerativeRequestFinalizerArgs,

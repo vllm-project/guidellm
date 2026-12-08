@@ -9,8 +9,7 @@ coordination, and state management across distributed worker processes.
 
 from __future__ import annotations
 
-from .backend import BackendInterface, BackendT, SchedulerMessagingPydanticRegistry
-from .conversation import (
+from guidellm.schemas.conversation import (
     BranchDistribution,
     ConversationEdge,
     ConversationGraph,
@@ -19,10 +18,12 @@ from .conversation import (
     DatasetIterT,
     HistoryContext,
 )
-from .conversation_graph import (
+from guidellm.schemas.conversation.generative import (
     GenerativeConversationGraph,
     GenerativeConversationNode,
 )
+
+from .backend import BackendInterface, BackendT, SchedulerMessagingPydanticRegistry
 from .state import SchedulerProgress, SchedulerState, SchedulerUpdateAction
 from .types import (
     HistoryT,

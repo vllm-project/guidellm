@@ -31,11 +31,11 @@ from guidellm.scheduler.schemas import (
     ConversationGraph,
     HistoryContext,
 )
-from guidellm.scheduler.schemas.conversation_graph import (
+from guidellm.schemas import GenerationRequest, RequestSettings
+from guidellm.schemas.conversation.generative import (
     GenerativeConversationGraph,
     GenerativeConversationNode,
 )
-from guidellm.schemas import GenerationRequest, RequestSettings
 from guidellm.schemas.data import (
     FileDataArgs,
     GenerativeColumnMapperArgs,

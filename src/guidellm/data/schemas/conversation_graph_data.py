@@ -3,7 +3,7 @@ Data-layer conversation graph interchange with inline parent dependencies.
 
 Turns declare their parents explicitly so branched / multi-agent datasets
 (including WEKA traces) can describe a DAG without a separate edges list.
-The finalizer derives :class:`~guidellm.scheduler.schemas.ConversationEdge`
+The finalizer derives :class:`~guidellm.schemas.conversation.ConversationEdge`
 values from these parent refs when building a runtime graph.
 """
 
@@ -13,8 +13,8 @@ from typing import Any
 
 from pydantic import Field, model_validator
 
-from guidellm.scheduler.schemas import HistoryContext
 from guidellm.schemas import RequestSettings, StandardBaseModel
+from guidellm.schemas.conversation import HistoryContext
 
 __all__ = [
     "ConversationGraphData",

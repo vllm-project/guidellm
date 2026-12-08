@@ -7,16 +7,16 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from guidellm.scheduler.schemas import (
+from guidellm.schemas import GenerationRequest, RequestInfo, RequestSettings
+from guidellm.schemas.conversation import (
     ConversationEdge,
     ConversationGraph,
     ConversationNode,
 )
-from guidellm.scheduler.schemas.conversation_graph import (
+from guidellm.schemas.conversation.generative import (
     GenerativeConversationGraph,
     GenerativeConversationNode,
 )
-from guidellm.schemas import GenerationRequest, RequestInfo, RequestSettings
 
 
 class TestConversationGraphValidation:

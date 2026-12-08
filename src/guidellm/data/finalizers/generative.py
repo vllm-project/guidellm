@@ -7,16 +7,16 @@ from guidellm.data.finalizers.conversation_graph import (
     turns_from_mapped_items,
 )
 from guidellm.data.finalizers.finalizer import DatasetFinalizer, FinalizerRegistry
-from guidellm.scheduler.schemas import HistoryContext
-from guidellm.scheduler.schemas.conversation_graph import (
-    GenerativeConversationGraph,
-    GenerativeConversationNode,
-)
 from guidellm.schemas import (
     GenerationRequest,
     RequestSettings,
     TurnType,
     UsageMetrics,
+)
+from guidellm.schemas.conversation import HistoryContext
+from guidellm.schemas.conversation.generative import (
+    GenerativeConversationGraph,
+    GenerativeConversationNode,
 )
 from guidellm.schemas.data.finalizers import GenerativeRequestFinalizerArgs
 

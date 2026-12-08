@@ -31,7 +31,7 @@ from guidellm.data.schemas.conversation_graph_data import (
     ConversationParentRef,
     ConversationTurnData,
 )
-from guidellm.scheduler.schemas import HistoryContext
+from guidellm.schemas.conversation import HistoryContext
 from guidellm.schemas.data.deserializers import OTELTraceFormatArgs
 from guidellm.schemas.data.deserializers.synthetic import DEFAULT_SYNTHETIC_TOOLS
 from guidellm.settings import settings
