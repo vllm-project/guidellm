@@ -18,6 +18,7 @@ import guidellm.extras.numpy as np
 from guidellm.schemas.base.base import StandardBaseDict
 from guidellm.schemas.base.info import RequestInfo
 from guidellm.schemas.base.request import UsageMetrics
+from guidellm.schemas.base.response_metrics import VLLMRequestMetrics
 from guidellm.schemas.base.tool_call import ToolCall
 
 __all__ = ["GenerativeRequestStats"]
@@ -62,11 +63,15 @@ class GenerativeRequestStats(StandardBaseDict):
         default=None,
         description="Raw tool call payloads from the model response in OpenAI format",
     )
+    output_media: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Generated non-text output artifacts in OpenAI format",
+    )
     info: RequestInfo = Field(description="Request metadata and timing information")
     input_metrics: UsageMetrics = Field(
         description="Token usage statistics for the input prompt"
     )
-    response_metrics: dict[str, Any] | None = Field(
+    response_metrics: VLLMRequestMetrics | None = Field(
         default=None,
         description=(
             "Per-request metrics the backend reported alongside usage, passed through "
@@ -132,10 +137,8 @@ class GenerativeRequestStats(StandardBaseDict):
         :attr:`turn_predecessor_delay` and :attr:`turn_scheduling_delay`
         split this into time blocked by a prior turn and time the harness
         itself was late. Only describes arrival-schedule delay for strategies
-        that define an arrival schedule (constant, poisson, and trace when the
-        dataset supplies timestamps); the synchronous, concurrent, and
-        throughput strategies target an ASAP start instead. See the metrics
-        guide for full caveats.
+        that define an arrival schedule, rather than strategies that have requests
+        executed as soon as possible. See the metrics guide for full caveats.
 
         :return: Duration from targeted start to request start in seconds, or
             None if unavailable
@@ -323,6 +326,16 @@ class GenerativeRequestStats(StandardBaseDict):
         mean_received = timings.token_received_sum / timings.token_received_count
         return 1000 * (mean_received - mean_sent)
 
+    @property
+    def output_text_tokens(self) -> int | None:
+        """
+        Return the text tokens timing.
+        :return: Reported text tokens, or the existing estimate.
+        """
+        if self.output_metrics.text_tokens is not None:
+            return self.output_metrics.text_tokens
+        return self.info.timings.token_iterations or None
+
     @computed_field  # type: ignore[misc]
     @property
     def time_per_output_token_ms(self) -> float | None:
@@ -337,7 +350,7 @@ class GenerativeRequestStats(StandardBaseDict):
                 (last_token := self.last_token_iteration or self.request_end_time)
                 is None
             )
-            or (output_tokens := self.output_tokens) is None
+            or (output_tokens := self.output_text_tokens) is None
             or output_tokens == 0
         ):
             return None
@@ -354,7 +367,7 @@ class GenerativeRequestStats(StandardBaseDict):
         """
         first_token = self.first_token_iteration
         last_token = self.last_token_iteration
-        output_tokens = self.output_tokens
+        output_tokens = self.output_text_tokens
         if (
             first_token is None
             or last_token is None
@@ -364,6 +377,23 @@ class GenerativeRequestStats(StandardBaseDict):
             return None
 
         return 1000 * (last_token - first_token) / (output_tokens - 1)
+
+    @computed_field  # type: ignore[misc]
+    @property
+    def interactivity(self) -> float | None:
+        """
+        Per-request interactivity: 1 / ITL, where ITL is the inter-token
+        latency in seconds (milliseconds / 1000).
+
+        Populated only when inter-token latency is defined, matching the same
+        streamed, multi-token request population.
+
+        :return: Interactivity value, or None if unavailable
+        """
+        itl_ms = self.inter_token_latency_ms
+        if itl_ms is None or itl_ms <= 0:
+            return None
+        return 1.0 / (itl_ms / 1000.0)
 
     @computed_field  # type: ignore[misc]
     @property
@@ -432,6 +462,28 @@ class GenerativeRequestStats(StandardBaseDict):
             return None
 
         return self.output_tokens / self.token_iterations
+
+    @computed_field  # type: ignore[misc]
+    @property
+    def audio_rtf(self) -> float | None:
+        """
+        Return audio RTF (Real-time factor) or the request-latency fallback.
+        :return: Audio RTF, or None when latency or duration are unavailable.
+        """
+        if self.output_metrics.audio_rtf is not None:
+            return self.output_metrics.audio_rtf
+
+        duration = self.output_metrics.audio_seconds
+        if duration is not None and duration <= 0:
+            return None
+
+        if self.output_metrics.audio_rtf is not None:
+            return self.output_metrics.audio_rtf
+
+        latency = self.request_latency
+        if duration is None or latency is None:
+            return None
+        return latency / duration
 
     @property
     def first_token_iteration(self) -> float | None:

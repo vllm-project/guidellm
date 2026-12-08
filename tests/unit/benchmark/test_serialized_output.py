@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import yaml
@@ -9,13 +10,22 @@ from guidellm.benchmark.outputs.serialized import (
     GenerativeBenchmarkerSerialized,
 )
 from guidellm.benchmark.schemas import (
+    GenerativeAudioMetricsSummary,
     GenerativeBenchmarksReport,
+)
+from guidellm.scheduler import ConcurrentStrategy
+from guidellm.schemas import (
+    GenerativeRequestStats,
+    RequestInfo,
+    RequestTimings,
+    UsageMetrics,
 )
 from guidellm.schemas.benchmark import (
     BenchmarkScenario,
     JSONBenchmarkOutputArgs,
     YAMLBenchmarkOutputArgs,
 )
+from tests.unit.benchmark.html_report_fixtures import make_benchmark, report
 
 
 @pytest.fixture
@@ -216,6 +226,60 @@ class TestFinalizeFormats:
         assert parsed["config"]["spec"]["data"][0]["path"] == str(
             tmp_path / "data.jsonl"
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("format_type", ["json", "yaml"])
+    async def test_finalize_serializes_audio_frames_and_summary_metrics(
+        self,
+        tmp_path: Path,
+        format_type: Literal["json", "yaml"],
+    ) -> None:
+        """Serialize the stored sample count and aggregate audio summary metrics.
+
+        :param tmp_path: Temporary directory for the serialized report.
+        :param format_type: Serialization format to exercise.
+        :return: None.
+        :raises AssertionError: If serialized metric names or values differ.
+        :raises OSError: If the report cannot be written.
+        ## WRITTEN BY AI ##
+        """
+        stats = GenerativeRequestStats(
+            request_id="audio-serialized",
+            info=RequestInfo(
+                request_id="audio-serialized",
+                status="completed",
+                timings=RequestTimings(request_start=1, request_end=2, resolve_end=2),
+            ),
+            input_metrics=UsageMetrics(),
+            output_metrics=UsageMetrics(
+                audio_samples=2400,
+                audio_seconds=0.1,
+                audio_rtf=0.5,
+            ),
+        )
+        benchmark = make_benchmark(
+            strategy=ConcurrentStrategy(streams=1),
+            rps=1.0,
+            tps=0.0,
+        )
+        benchmark.metrics.audio = GenerativeAudioMetricsSummary.compile([stats], [], [])
+        benchmark.metrics.audio.audio_throughput = 0.01
+        benchmark.metrics.audio.aggregate_rtf = 0.5
+
+        path = await GenerativeBenchmarkerSerialized(
+            output_path=tmp_path / f"audio.{format_type}",
+            format_type=format_type,
+        ).finalize(report(benchmark))
+        content = path.read_text()
+        parsed = (
+            json.loads(content) if format_type == "json" else yaml.safe_load(content)
+        )
+        audio = parsed["benchmarks"][0]["metrics"]["audio"]
+
+        assert audio["samples"]["output"]["successful"]["mean"] == 2400
+        assert audio["seconds"]["output"]["successful"]["mean"] == pytest.approx(0.1)
+        assert audio["audio_throughput"] == pytest.approx(0.01)
+        assert audio["aggregate_rtf"] == pytest.approx(0.5)
 
     @pytest.mark.asyncio
     async def test_finalize_explicit_path_keeps_requested_format(

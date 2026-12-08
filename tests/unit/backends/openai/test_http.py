@@ -5,7 +5,10 @@ Unit tests for OpenAIHTTPBackend implementation.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import os
+import pickle
 from collections.abc import AsyncIterator, Iterable
 from contextlib import nullcontext
 from typing import Literal
@@ -22,7 +25,9 @@ from guidellm.backends.openai.http import OpenAIHTTPBackend
 from guidellm.backends.openai.request_handlers import (
     OpenAIRequestHandler,
     OpenAIRequestHandlerFactory,
+    SpeechRequestHandler,
 )
+from guidellm.mock_server.multimodal import mock_pcm16, mock_wav
 from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
@@ -31,12 +36,13 @@ from guidellm.schemas import (
     RequestTimings,
     ToolCall,
     ToolCallFunction,
+    UsageMetrics,
 )
 from guidellm.schemas.backends import OpenAIHTTPBackendArgs
 from tests.unit.testing_utils import async_timeout
 
 
-async def _async_chunks(chunks: Iterable[bytes]) -> AsyncIterator[bytes]:
+async def _async_stream_chunks(chunks: Iterable[bytes]) -> AsyncIterator[bytes]:
     """Yield the chunks of a mocked streaming response one at a time."""
     for chunk in chunks:
         yield chunk
@@ -88,6 +94,9 @@ class TestOpenAIHTTPBackend:
         the mock_handler, allowing tests to configure the mock as needed.
         """
         mock_handler = Mock(spec=OpenAIRequestHandler)
+        mock_handler.raw_response = False
+        mock_handler.raw_streaming = False
+        mock_handler.last_iteration_had_audio = False
         # Set default return value for format() method
         mock_handler.format.return_value = GenerationRequestArguments(
             body={"model": "test-model"}
@@ -215,6 +224,26 @@ class TestOpenAIHTTPBackend:
             await backend._prepare_resolve_request(GenerationRequest())
 
         assert mock_handler.format.call_args.kwargs["extras"] == extras
+
+    @pytest.mark.asyncio
+    @pytest.mark.regression
+    async def test_pickled_backend_sends_real_secret_headers(self):
+        """Test a backend copied to a worker by pickle sends real header values."""
+        backend = _make_backend(
+            target="http://localhost:8000",
+            model="test-model",
+            extras=GenerationRequestArguments(
+                headers={"X-Api-Key": "key-secret", "X-Trace-Id": "trace-1"}
+            ),
+        )
+        worker_backend = pickle.loads(pickle.dumps(backend))  # noqa: S301
+
+        _, _, request_kwargs = await worker_backend._prepare_resolve_request(
+            GenerationRequest(columns={"text_column": ["hello"]})
+        )
+
+        assert request_kwargs["headers"]["X-Api-Key"] == "key-secret"
+        assert request_kwargs["headers"]["X-Trace-Id"] == "trace-1"
 
     @pytest.mark.smoke
     def test_factory_registration(self):
@@ -741,7 +770,7 @@ class TestOpenAIHTTPBackend:
     ):
         """Test resolve method handles asyncio.CancelledError during streaming."""
         httpx2_mock.route(url="http://test/v1/chat/completions").respond(
-            content=_async_chunks(
+            content=_async_stream_chunks(
                 [
                     b'data: {"choices": [{"delta": {"content": "Hello"}}]}\n\n',
                     b'data: {"choices": [{"delta": {"content": " world"}}]}\n\n',
@@ -919,6 +948,75 @@ class TestOpenAIHTTPBackend:
             await consume_response()
 
         assert len(yielded) == expected_yields
+
+
+class TestSpeechAudioResponseTimings:
+    """Tests for SpeechRequestHandler audio timing behavior."""
+
+    @pytest.mark.regression
+    def test_uses_last_audio_payload_boundary(self) -> None:
+        """Verify SpeechRequestHandler measures RTF through the last audio payload.
+
+        :param self: Test class instance.
+        :return: None.
+        :raises AssertionError: If TTFP or RTF differs from the Speech handler boundary.
+        ## WRITTEN BY AI ##
+        """
+        response = GenerationResponse(
+            request_id="speech-audio",
+            request_args=None,
+            output_metrics=UsageMetrics(audio_seconds=2),
+        )
+        timings = RequestTimings(
+            request_start=10,
+            first_audio_iteration=11,
+            last_audio_iteration=12,
+            request_end=14,
+        )
+
+        OpenAIHTTPBackend._update_audio_response_timings(
+            response,
+            timings,
+            SpeechRequestHandler(),
+        )
+
+        assert response.output_metrics.audio_ttfp_ms == 1000
+        assert response.output_metrics.audio_rtf == 1.0
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize("duration", [None, 0, -1])
+    def test_audio_response_timings_omit_rtf_for_missing_or_invalid_duration(
+        self,
+        duration: float | None,
+    ) -> None:
+        """Omit speech RTF when audio duration is unavailable or nonpositive.
+
+        :param self: Test class instance.
+        :param duration: Missing, zero, or negative generated-audio duration.
+        :return: None.
+        :raises AssertionError: If invalid duration produces an RTF or changes TTFP.
+        ## WRITTEN BY AI ##
+        """
+        response = GenerationResponse(
+            request_id="speech-audio",
+            request_args=None,
+            output_metrics=UsageMetrics(audio_seconds=duration),
+        )
+        timings = RequestTimings(
+            request_start=10,
+            first_audio_iteration=11,
+            last_audio_iteration=12,
+            request_end=14,
+        )
+
+        OpenAIHTTPBackend._update_audio_response_timings(
+            response,
+            timings,
+            SpeechRequestHandler(),
+        )
+
+        assert response.output_metrics.audio_ttfp_ms == 1000
+        assert response.output_metrics.audio_rtf is None
 
 
 class TestOpenAIBackendToolCallMissingBehavior:
@@ -1103,7 +1201,7 @@ class TestCheckToolCallExpectations:
         ]
 
         httpx2_mock.route(url="http://test/v1/chat/completions").respond(
-            content=_async_chunks(stream_chunks)
+            content=_async_stream_chunks(stream_chunks)
         )
 
         backend = _make_backend(
@@ -1194,7 +1292,7 @@ async def test_resolve_responses_terminal_error(
     )
     httpx2_mock.route(url="http://test/v1/responses").respond(
         headers={"Content-Type": "text/event-stream"},
-        content=_async_chunks(
+        content=_async_stream_chunks(
             [("data: " + json.dumps(event) + "\n\n").encode() for event in events]
         ),
     )
@@ -1250,7 +1348,6 @@ async def test_trace_request_start_records_first_request_headers(protocol: str):
 
         await trace(event, {"request": post})
         assert request_info.timings.request_start == 2.0
-
         await trace(event, {"request": post})
         assert request_info.timings.request_start == 2.0
 
@@ -1288,7 +1385,7 @@ async def test_stream_read_to_end_only_over_http11(
         ]
     )
     httpx2_mock.route(url="http://test/v1/chat/completions").respond(
-        http_version=http_version, content=_async_chunks(chunks)
+        http_version=http_version, content=_async_stream_chunks(chunks)
     )
     backend = _make_backend(target="http://test", model="test-model", stream=True)
     request = GenerationRequest(columns={"text_column": ["Hello"]})
@@ -1461,3 +1558,339 @@ async def test_validate_and_models_send_extras_headers_and_params(
         sent = route.calls.last.request
         assert sent.headers["X-Api-Key"] == "secret"
         assert sent.url.params["api-version"] == "2024-10-21"
+
+
+@pytest.mark.asyncio
+async def test_raw_speech_http_records_audio_timing(httpx2_mock: respx.Router):
+    """Propagate response layout and audio timing over raw HTTP streaming.
+
+    :param httpx2_mock: Router serving the raw audio response.
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    payload = b"\x00\x00" * 1600
+    httpx2_mock.route(url="http://test/v1/audio/speech").respond(
+        headers={
+            "Content-Type": "audio/pcm",
+            "X-Audio-Sample-Rate": "16000",
+            "X-Audio-Channels": "1",
+        },
+        content=_async_stream_chunks([payload[:1000], payload[1000:]]),
+    )
+    backend = _make_backend(
+        target="http://test",
+        model="test-model",
+        validate_backend=False,
+        request_format="/v1/audio/speech",
+        extras=GenerationRequestArguments(
+            body={"response_format": "pcm", "stream_format": "audio"}
+        ),
+    )
+    request = GenerationRequest(columns={"text_column": ["Speak."]})
+    info = RequestInfo(request_id=request.request_id, status="pending")
+    await backend.process_startup()
+    try:
+        responses = [
+            response
+            async for response, _ in backend.resolve(request, info)
+            if response is not None
+        ]
+    finally:
+        await backend.process_shutdown()
+
+    assert responses[-1].output_media[0]["data"] == payload
+    assert responses[-1].output_metrics.audio_seconds == pytest.approx(0.1)
+    assert info.timings.first_audio_iteration is not None
+    assert info.timings.last_audio_iteration is not None
+    assert info.timings.first_token_iteration is None
+    assert info.timings.token_iterations == 0
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    ("use_last_audio_payload", "expected_rtf"),
+    [
+        (False, 2.0),
+        (True, 1.0),
+    ],
+)
+def test_audio_response_timings_use_endpoint_boundary(
+    use_last_audio_payload: bool,
+    expected_rtf: float,
+):
+    """Use the configured endpoint boundary when calculating audio RTF."""
+    response = GenerationResponse(
+        request_id="audio",
+        request_args=None,
+        output_metrics=UsageMetrics(audio_seconds=2),
+    )
+    timings = RequestTimings(
+        request_start=10,
+        first_audio_iteration=11,
+        last_audio_iteration=12,
+        request_end=14,
+    )
+    handler = Mock(spec=OpenAIRequestHandler)
+    handler.audio_rtf_uses_last_audio_payload = use_last_audio_payload
+
+    OpenAIHTTPBackend._update_audio_response_timings(
+        response,
+        timings,
+        handler,
+    )
+
+    assert response.output_metrics.audio_ttfp_ms == 1000
+    assert response.output_metrics.audio_rtf == expected_rtf
+
+
+@pytest.mark.asyncio
+async def test_chat_audio_sse_records_audio_without_text_iterations(
+    httpx2_mock: respx.Router,
+):
+    """Record first and last audio events from chat SSE separately from tokens.
+
+    :param httpx2_mock: Router serving the chat audio SSE responses.
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    audio = mock_wav(mock_pcm16(sample_rate=16000, seconds=0.1))
+    event = {
+        "modality": "audio",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"content": base64.b64encode(audio).decode("ascii")},
+                "audio_metadata": {
+                    "format": "wav",
+                    "sample_rate_hz": 16000,
+                    "frame_count": 1600,
+                    "channels": 1,
+                },
+            }
+        ],
+    }
+    httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        headers={"Content-Type": "text/event-stream"},
+        content=_async_stream_chunks(
+            [
+                ("data: " + json.dumps(event) + "\n\n").encode(),
+                (b'data: {"modality":"audio","choices":[{"index":0,"delta":{}}]}\n\n'),
+                (
+                    b'data: {"choices":[{"index":0,"delta":{},'
+                    b'"finish_reason":"stop"}]}\n\n'
+                ),
+                b"data: [DONE]\n\n",
+            ]
+        ),
+    )
+    backend = _make_backend(
+        target="http://test",
+        model="test-model",
+        stream=True,
+        validate_backend=False,
+        request_format="/v1/chat/completions",
+        extras=GenerationRequestArguments(body={"modalities": ["audio"]}),
+    )
+    request = GenerationRequest(columns={"text_column": ["Speak."]})
+    info = RequestInfo(request_id=request.request_id, status="pending")
+    await backend.process_startup()
+    try:
+        responses = [
+            response
+            async for response, _ in backend.resolve(request, info)
+            if response is not None
+        ]
+    finally:
+        await backend.process_shutdown()
+
+    result = responses[-1]
+    assert info.timings.first_audio_iteration is not None
+    assert info.timings.last_audio_iteration is not None
+    assert info.timings.last_audio_iteration == info.timings.first_audio_iteration
+    assert info.timings.first_token_iteration is None
+    assert info.timings.token_iterations == 0
+    assert info.timings.request_start is not None
+    assert result.output_media[0]["data"] == audio
+    assert result.output_metrics.audio_seconds == pytest.approx(0.1)
+    assert result.output_metrics.audio_seconds is not None
+    assert result.output_metrics.audio_rtf == pytest.approx(
+        (info.timings.last_audio_iteration - info.timings.request_start)
+        / result.output_metrics.audio_seconds
+    )
+
+
+@pytest.mark.asyncio
+async def test_raw_speech_uses_configured_pcm_layout_without_headers(
+    httpx2_mock: respx.Router,
+):
+    """Apply backend PCM layout hints when a server omits audio headers.
+
+    :param httpx2_mock: Router serving the raw PCM stream.
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    payload = b"\x00" * 9600
+    httpx2_mock.route(url="http://test/v1/audio/speech").respond(
+        headers={"Content-Type": "audio/pcm"},
+        content=_async_stream_chunks([payload]),
+    )
+    backend = _make_backend(
+        target="http://test",
+        model="test-model",
+        validate_backend=False,
+        request_format="/v1/audio/speech",
+        audio_output_sample_rate=24000,
+        audio_output_channels=2,
+        extras=GenerationRequestArguments(
+            body={"response_format": "pcm", "stream_format": "audio"}
+        ),
+    )
+    request = GenerationRequest(columns={"text_column": ["Speak."]})
+    info = RequestInfo(request_id=request.request_id, status="pending")
+    await backend.process_startup()
+    try:
+        responses = [
+            response
+            async for response, _ in backend.resolve(request, info)
+            if response is not None
+        ]
+    finally:
+        await backend.process_shutdown()
+
+    assert responses[-1].output_metrics.audio_samples == 2400
+    assert responses[-1].output_metrics.audio_seconds == pytest.approx(0.1)
+
+
+class TestOpenAIHTTPBackendArgsApiKeyFile:
+    """Validate loading the API key from a file via ``api_key_file``.
+
+    ## WRITTEN BY AI ##
+    """
+
+    SECRET = "sk-file-secret-123"
+
+    @pytest.mark.smoke
+    def test_api_key_read_from_file_and_stripped(self, tmp_path):
+        """The file content, minus surrounding whitespace, becomes ``api_key``.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(f"  {self.SECRET}\n", encoding="utf-8")
+
+        args = OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+
+        assert args.api_key is not None
+        assert args.api_key.get_secret_value() == self.SECRET
+
+    @pytest.mark.sanity
+    def test_api_key_and_api_key_file_are_mutually_exclusive(self, tmp_path):
+        """Setting both ``api_key`` and ``api_key_file`` is rejected.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(self.SECRET, encoding="utf-8")
+
+        with pytest.raises(ValidationError, match="api_key_file") as exc_info:
+            OpenAIHTTPBackendArgs(
+                target="http://test", api_key="sk-inline", api_key_file=key_file
+            )
+
+        assert self.SECRET not in str(exc_info.value)
+        assert "sk-inline" not in str(exc_info.value)
+
+    @pytest.mark.sanity
+    def test_missing_api_key_file_rejected(self, tmp_path):
+        """A non-existent ``api_key_file`` raises an error naming the path.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "missing"
+
+        with pytest.raises(ValidationError, match=str(key_file)):
+            OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+
+    @pytest.mark.sanity
+    def test_empty_api_key_file_rejected(self, tmp_path):
+        """A whitespace-only ``api_key_file`` raises an error naming the path.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(" \n\n", encoding="utf-8")
+
+        with pytest.raises(ValidationError, match=str(key_file)):
+            OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+
+    @pytest.mark.sanity
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires os.mkfifo")
+    def test_non_regular_api_key_file_rejected(self, tmp_path):
+        """A FIFO is rejected without blocking on open.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key_fifo"
+        os.mkfifo(key_file)
+
+        with pytest.raises(ValidationError, match="not a regular file"):
+            OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+
+    @pytest.mark.sanity
+    def test_api_key_from_file_not_exposed_in_dump(self, tmp_path):
+        """The file-provided key stays masked in serialized backend args.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(f"{self.SECRET}\n", encoding="utf-8")
+
+        args = OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+
+        assert self.SECRET not in json.dumps(args.model_dump(mode="json"))
+        assert self.SECRET not in repr(args)
+        assert self.SECRET not in json.dumps(OpenAIHTTPBackend(args).info)
+
+    @pytest.mark.sanity
+    def test_api_key_from_file_survives_revalidation(self, tmp_path):
+        """Dumped args re-validate without the both-set error, even if the file
+        is gone (as when per-benchmark overrides rebuild args or reports reload).
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(f"{self.SECRET}\n", encoding="utf-8")
+        args = OpenAIHTTPBackendArgs(target="http://test", api_key_file=key_file)
+        key_file.unlink()
+
+        revalidated = OpenAIHTTPBackendArgs.model_validate(args.model_dump())
+        OpenAIHTTPBackendArgs.model_validate(args.model_dump(mode="json"))
+
+        assert revalidated.api_key is not None
+        assert revalidated.api_key.get_secret_value() == self.SECRET
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0)
+    async def test_authorization_header_uses_file_key(
+        self, tmp_path, httpx2_mock: respx.Router
+    ):
+        """Requests carry ``Authorization: Bearer`` with the file-provided key.
+
+        ## WRITTEN BY AI ##
+        """
+        key_file = tmp_path / "api_key"
+        key_file.write_text(f"{self.SECRET}\n", encoding="utf-8")
+        route = httpx2_mock.route(url="http://test/health", method="GET").respond(
+            headers={}
+        )
+
+        backend = _make_backend(target="http://test", api_key_file=key_file)
+        await backend.process_startup()
+        try:
+            await backend.validate()
+            assert route.calls.last.request.headers["Authorization"] == (
+                f"Bearer {self.SECRET}"
+            )
+        finally:
+            await backend.process_shutdown()

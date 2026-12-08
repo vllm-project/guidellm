@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Literal
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, field_serializer
 
 from guidellm.schemas.base.base import StandardBaseDict, StandardBaseModel
 from guidellm.utils.dict import deep_update
@@ -30,6 +30,18 @@ __all__ = [
     "TurnType",
     "UsageMetrics",
 ]
+
+
+_SECRET_HEADER_PARTS = (
+    "auth",
+    "cookie",
+    "credential",
+    "key",
+    "password",
+    "secret",
+    "token",
+)
+_MASKED_VALUE = "**********"
 
 
 class GenerationRequestArguments(StandardBaseDict):
@@ -79,6 +91,32 @@ class GenerationRequestArguments(StandardBaseDict):
         ),
     )
 
+    @field_serializer("headers", when_used="json")
+    def _mask_secret_headers(
+        self, headers: dict[str, str] | None
+    ) -> dict[str, str] | None:
+        """
+        Mask the values of credential headers in JSON output.
+
+        Matches the masking of ``api_key`` so reports and logs do not store
+        tokens passed as headers. Python-mode dumps keep the real values,
+        since ``model_combine`` uses them to build the sent request.
+
+        :param headers: Request headers to serialize
+        :return: Headers with credential values replaced by a mask
+        """
+        if not headers:
+            return headers
+
+        return {
+            name: (
+                _MASKED_VALUE
+                if any(part in name.lower() for part in _SECRET_HEADER_PARTS)
+                else value
+            )
+            for name, value in headers.items()
+        }
+
     def model_combine(
         self, additional: GenerationRequestArguments | dict[str, Any]
     ) -> GenerationRequestArguments:
@@ -123,6 +161,12 @@ class UsageMetrics(StandardBaseDict):
     text_tokens: int | None = Field(
         default=None, description="Number of text tokens processed/generated."
     )
+    reasoning_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="Server-reported reasoning tokens, a subset of output text tokens.",
+    )
     cached_tokens: int | None = Field(
         default=None,
         description=(
@@ -164,6 +208,13 @@ class UsageMetrics(StandardBaseDict):
         default=None, description="Number of video bytes processed/generated."
     )
 
+    unclassified_total_tokens: int | None = Field(
+        default=None,
+        description=(
+            "Aggregate token total, used internally only when a per-modality "
+            "tokens tokens breakdown isn't available."
+        ),
+    )
     # Audio stats
     audio_tokens: int | None = Field(
         default=None, description="Number of audio tokens processed/generated."
@@ -176,6 +227,31 @@ class UsageMetrics(StandardBaseDict):
     )
     audio_bytes: int | None = Field(
         default=None, description="Number of audio bytes processed/generated."
+    )
+    audio_rtf: float | None = Field(
+        default=None,
+        description=(
+            "Audio generation time divided by produced audio duration. "
+            "Speech uses request latency; streamed chat ends at the last "
+            "playable audio event."
+        ),
+    )
+    audio_ttfp_ms: float | None = Field(
+        default=None,
+        description="Time to first playable audio payload in milliseconds.",
+    )
+    audio_underrun_seconds: float | None = Field(
+        default=None,
+        description=(
+            "Worst-case playback-buffer underrun for streamed/generated audio."
+        ),
+    )
+    audio_continuity_ok: int | None = Field(
+        default=None,
+        description=(
+            "1 if streamed audio stayed under the underrun threshold "
+            "(no audible gap), 0 if it did not, None when not applicable. "
+        ),
     )
 
     # Tool call stats (subset of text_tokens)
@@ -209,9 +285,11 @@ class UsageMetrics(StandardBaseDict):
     @property
     def total_tokens(self) -> int | None:
         """
-        Calculate total tokens across all modalities.
+        Sum known modality tokens; fall back to the unclassified total
+        if no modality tokens were reported.
 
-        :return: Sum of text, image, video, and audio tokens, or None if all are None
+        :return: Sum of text, image, video, and audio tokens,
+                 or unclassified_total if all are None
         """
         token_metrics = [
             self.text_tokens,
@@ -219,11 +297,9 @@ class UsageMetrics(StandardBaseDict):
             self.video_tokens,
             self.audio_tokens,
         ]
-        # NOTE: None should indicate no data rather than zero usage
-        if token_metrics.count(None) == len(token_metrics):
-            return None
-        else:
-            return sum(token or 0 for token in token_metrics)
+        known_tokens = [count for count in token_metrics if count is not None]
+
+        return sum(known_tokens) if known_tokens else self.unclassified_total_tokens
 
     def add_text_metrics(self, text):
         """

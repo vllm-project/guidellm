@@ -5,11 +5,14 @@ tables appear when all expected tool call requests errored.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import pytest
 
 from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
 from guidellm.benchmark.schemas.base import BenchmarkConfig
 from guidellm.benchmark.schemas.metrics import (
+    GenerativeAudioMetricsSummary,
     GenerativeMetrics,
     GenerativeMetricsSummary,
     GenerativeToolCallMetricsSummary,
@@ -25,10 +28,53 @@ from guidellm.schemas import (
     GenerativeRequestStats,
     RequestInfo,
     RequestTimings,
-    StatusDistributionSummary,
     UsageMetrics,
 )
 from guidellm.schemas.benchmark import GoodputSLO
+
+
+@pytest.mark.smoke
+def test_audio_metrics_summary_preserves_measurements_and_zero_quality_values():
+    """Aggregate audio metrics, including a measured zero underrun and failure.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    stats = GenerativeRequestStats(
+        request_id="audio-summary",
+        info=RequestInfo(
+            request_id="audio-summary",
+            status="completed",
+            timings=RequestTimings(
+                request_start=1,
+                request_end=2,
+                resolve_end=2,
+                first_audio_iteration=1.1,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_tokens=5),
+        output_metrics=UsageMetrics(
+            audio_tokens=7,
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+            audio_ttfp_ms=100,
+            audio_rtf=0.5,
+            audio_underrun_seconds=0,
+            audio_continuity_ok=0,
+        ),
+    )
+
+    summary = GenerativeAudioMetricsSummary.compile([stats], [], [])
+
+    assert summary.tokens.output.successful.mean == 7
+    assert summary.samples.output.successful.mean == 2400
+    assert summary.seconds.output.successful.mean == pytest.approx(0.1)
+    assert summary.bytes.output.successful.mean == 4800
+    assert summary.ttfp_ms.output.successful.mean == 100
+    assert summary.rtf.output.successful.mean == pytest.approx(0.5)
+    assert summary.underrun_seconds.output.successful.mean == 0
+    assert summary.continuity_ok_rate.output.successful.mean == 0
 
 
 def _make_errored_tool_call_stats(request_id: str) -> GenerativeRequestStats:
@@ -237,22 +283,16 @@ def test_round_trip_metrics_compile():
     assert "time_to_last_round_trip_ms" in GenerativeMetrics.model_fields
     assert "avg_round_trip_time_ms" in GenerativeMetrics.model_fields
 
-    # The same compile expressions used in GenerativeMetrics.compile().
-    last_round_trip = StatusDistributionSummary.from_values_function(
-        function=lambda req: req.time_to_last_round_trip_ms or 0.0,
-        successful=[stats],
-        incomplete=[],
-        errored=[],
-    )
-    avg_round_trip = StatusDistributionSummary.from_values_function(
-        function=lambda req: req.avg_round_trip_time_ms or 0.0,
-        successful=[stats],
-        incomplete=[],
-        errored=[],
+    metrics = GenerativeMetrics.compile(
+        _make_accumulator([stats], start_time=0.1, end_time=2.1)
     )
 
-    assert last_round_trip.successful.mean == pytest.approx(300.0, abs=0.1)
-    assert avg_round_trip.successful.mean == pytest.approx(300.0, abs=0.1)
+    assert metrics.time_to_last_round_trip_ms.successful.mean == pytest.approx(
+        300.0, abs=0.1
+    )
+    assert metrics.avg_round_trip_time_ms.successful.mean == pytest.approx(
+        300.0, abs=0.1
+    )
 
 
 def _make_scheduled_stats(
@@ -275,6 +315,46 @@ def _make_scheduled_stats(
         input_metrics=UsageMetrics(text_tokens=8),
         output_metrics=UsageMetrics(text_tokens=8),
     )
+
+
+@pytest.mark.regression
+def test_compile_round_trip_metrics_skips_missing_but_preserves_zero():
+    """Only recorded round trips contribute to each status distribution.
+
+    ## WRITTEN BY AI ##
+    """
+    accumulator = _make_accumulator([], start_time=1.0, end_time=3.0)
+    for requests in (
+        accumulator.completed,
+        accumulator.incomplete,
+        accumulator.errored,
+    ):
+        for offset in (None, 0.0, 0.25):
+            stats = _make_scheduled_stats(str(offset), 1.0, 1.0, 2.0)
+            stats.info.timings.last_token_iteration = 1.5
+            stats.info.timings.token_received_sum = 1.5
+            stats.info.timings.token_received_count = 1
+            if offset is not None:
+                stats.info.timings.last_request_sent = 1.5 - offset
+                stats.info.timings.request_sent_sum = 1.5 - offset
+                stats.info.timings.request_sent_count = 1
+            requests.requests_stats.append(stats)
+
+    metrics = GenerativeMetrics.compile(accumulator)
+    for distribution in (
+        metrics.time_to_last_round_trip_ms,
+        metrics.avg_round_trip_time_ms,
+    ):
+        for status in (
+            distribution.successful,
+            distribution.incomplete,
+            distribution.errored,
+        ):
+            assert status.count == 2  # Missing, zero, and nonzero were supplied.
+            assert status.min == 0.0
+            assert status.max == 250.0
+            assert status.mean == pytest.approx(125.0)
+        assert distribution.total.count == 6
 
 
 # Non-zero epoch base; a measurement window starting at 0.0 reads as unset.
@@ -310,6 +390,72 @@ def _make_accumulator(
     accumulator.completed.requests_stats = list(successful)
 
     return accumulator
+
+
+@pytest.mark.regression
+def test_compile_skips_missing_token_and_ttft_values_but_preserves_zero():
+    """Skip missing metrics while retaining measured zero values.
+
+    :return: None.
+    :raises AssertionError: If missing values are included or measured zeroes
+        are omitted.
+    ## WRITTEN BY AI ##
+    """
+    missing = GenerativeRequestStats(
+        request_id="missing-usage",
+        info=RequestInfo(
+            request_id="missing-usage",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(
+            text_words=3,
+            text_characters=13,
+        ),
+        output_metrics=UsageMetrics(
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+        ),
+    )
+    measured_zero = GenerativeRequestStats(
+        request_id="measured-zero",
+        info=RequestInfo(
+            request_id="measured-zero",
+            status="completed",
+            timings=RequestTimings(
+                resolve_start=10.0,
+                resolve_end=11.0,
+                request_start=10.0,
+                request_end=11.0,
+                first_token_iteration=10.0,
+            ),
+        ),
+        input_metrics=UsageMetrics(text_tokens=0),
+        output_metrics=UsageMetrics(text_tokens=0),
+    )
+
+    metrics = GenerativeMetrics.compile(
+        _make_accumulator(
+            [missing, measured_zero],
+            start_time=9.0,
+            end_time=12.0,
+        )
+    )
+
+    for distribution in (
+        metrics.prompt_token_count,
+        metrics.output_token_count,
+        metrics.total_token_count,
+        metrics.time_to_first_token_ms,
+    ):
+        assert distribution.successful.count == 1
+        assert distribution.successful.mean == 0.0
 
 
 @pytest.mark.regression
@@ -420,6 +566,162 @@ def test_compile_filters_ttfot_by_first_output_token_event():
 
     assert metrics.time_to_first_token_ms.successful.count == 2
     assert metrics.time_to_first_output_token_ms.successful.count == 1
+
+
+def _make_audio_metric_request(
+    request_id: str,
+    *,
+    output_seconds: float | None,
+    output_rtf: float | None,
+    input_seconds: float | None = 0.0,
+    status: Literal["completed", "errored", "cancelled"] = "completed",
+    request_start: float | None = 100.1,
+    request_end: float | None = 100.5,
+) -> GenerativeRequestStats:
+    """Build request statistics for audio aggregate metric tests.
+
+    :param request_id: Identifier for the synthetic request.
+    :param output_seconds: Generated-audio duration, if measured.
+    :param output_rtf: Stored per-request RTF, if measured.
+    :param input_seconds: Input-audio duration, if measured.
+    :param status: Request status for its status accumulator.
+    :param request_start: Request start time, or None when unavailable.
+    :param request_end: Request end time, or None when unavailable.
+    :return: Request statistics containing the supplied audio values.
+    :raises ValidationError: If a supplied timing or usage value is invalid.
+    """
+    return GenerativeRequestStats(
+        request_id=request_id,
+        info=RequestInfo(
+            request_id=request_id,
+            status=status,
+            timings=RequestTimings(
+                request_start=request_start,
+                request_end=request_end,
+                resolve_start=request_start,
+                resolve_end=request_end,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_seconds=input_seconds),
+        output_metrics=UsageMetrics(
+            audio_seconds=output_seconds,
+            audio_rtf=output_rtf,
+        ),
+    )
+
+
+def test_compile_audio_aggregates_successful_output_audio_only() -> None:
+    """Check throughput and duration-weighted RTF using successful output audio.
+
+    Input audio, incomplete output, and errored output do not affect successful
+    output totals. A successful request without RTF contributes to throughput
+    but not aggregate RTF.
+
+    :return: None.
+    :raises AssertionError: If the compiled totals or rates differ.
+    :raises ValueError: If the accumulator lacks its measurement window.
+    ## WRITTEN BY AI ##
+    """
+    successful = [
+        _make_audio_metric_request(
+            "audio-2s",
+            output_seconds=2,
+            output_rtf=0.5,
+            input_seconds=100,
+        ),
+        _make_audio_metric_request(
+            "audio-4s",
+            output_seconds=4,
+            output_rtf=1.5,
+            input_seconds=100,
+            request_start=101.1,
+            request_end=101.5,
+        ),
+        _make_audio_metric_request(
+            "audio-3s-no-rtf",
+            output_seconds=3,
+            output_rtf=None,
+            input_seconds=100,
+            request_start=102.1,
+            request_end=104,
+        ),
+    ]
+    accumulator = _make_accumulator(successful, 100.0, 110.0)
+    accumulator.incomplete.requests_stats = [
+        _make_audio_metric_request(
+            "incomplete",
+            output_seconds=1000,
+            output_rtf=50,
+            status="cancelled",
+            request_start=105,
+            request_end=106,
+        )
+    ]
+    accumulator.errored.requests_stats = [
+        _make_audio_metric_request(
+            "errored",
+            output_seconds=2000,
+            output_rtf=80,
+            status="errored",
+            request_start=107,
+            request_end=108,
+        )
+    ]
+
+    audio = GenerativeMetrics.compile(accumulator).audio
+
+    assert audio.seconds is not None
+    assert audio.seconds.input is not None
+    assert audio.seconds.output is not None
+    assert audio.seconds.input.successful.total_sum == 300
+    assert audio.seconds.output.successful.total_sum == 9
+    assert audio.seconds.output.successful.count == 3
+    assert audio.seconds.output.incomplete.total_sum == 1000
+    assert audio.seconds.output.errored.total_sum == 2000
+    assert audio.audio_throughput == pytest.approx(0.9)
+    assert audio.aggregate_rtf == pytest.approx(7 / 6)
+
+
+def test_compile_audio_omits_rates_without_valid_measurements() -> None:
+    """Return None when audio rates lack samples or a valid denominator.
+
+    :return: None.
+    :raises AssertionError: If missing data or a zero measurement window yields a rate.
+    ## WRITTEN BY AI ##
+    """
+    no_audio = GenerativeMetrics._compile_audio([], [], [], 10)
+    assert no_audio.audio_throughput is None
+    assert no_audio.aggregate_rtf is None
+
+    no_rtf = GenerativeMetrics._compile_audio(
+        [
+            _make_audio_metric_request(
+                "audio-without-latency",
+                output_seconds=2,
+                output_rtf=None,
+            )
+        ],
+        [],
+        [],
+        10,
+    )
+    assert no_rtf.audio_throughput == pytest.approx(0.2)
+    assert no_rtf.aggregate_rtf is None
+
+    zero_window = GenerativeMetrics._compile_audio(
+        [
+            _make_audio_metric_request(
+                "audio-with-rtf",
+                output_seconds=2,
+                output_rtf=0.5,
+            )
+        ],
+        [],
+        [],
+        0,
+    )
+    assert zero_window.audio_throughput is None
+    assert zero_window.aggregate_rtf == pytest.approx(0.5)
 
 
 class TestScheduleRelativeMetrics:
@@ -592,6 +894,7 @@ class TestScheduleRelativeMetrics:
         assert metrics.request_scheduled_latency is None
         assert metrics.turn_predecessor_delay is None
         assert metrics.turn_scheduling_delay is None
+        assert metrics.root_dispatch_delay is None
         # Existing metrics are unaffected by the gating.
         assert metrics.request_latency.successful.mean == pytest.approx(0.5)
 
@@ -1722,6 +2025,63 @@ class TestInterTokenLatencyWithoutTokenTimings:
         assert itl.mean == pytest.approx(10.0)
         assert itl.min == pytest.approx(10.0)
 
+    @pytest.mark.sanity
+    def test_interactivity_derives_from_itl_once_per_request(self):
+        """
+        Interactivity is 1 / ITL in seconds, one observation per streamed request.
+
+        ## WRITTEN BY AI ##
+        """
+        # Each streamed request has 10 ms between its first and its 11th token.
+        streamed = [
+            _make_streamed_request(
+                f"streamed-{index}", SCHEDULE_BASE_TIME + index, 0.05, 0.15, 8, 11
+            )
+            for index in range(3)
+        ]
+        non_streamed = [
+            _make_non_streamed_request(
+                f"non-streamed-{index}", SCHEDULE_BASE_TIME + index + 0.5, 0.2, 16
+            )
+            for index in range(3)
+        ]
+        metrics = GenerativeMetrics.compile(
+            _make_accumulator(
+                [*streamed, *non_streamed],
+                SCHEDULE_BASE_TIME,
+                SCHEDULE_BASE_TIME + 10.0,
+            )
+        )
+
+        assert metrics.interactivity is not None
+        interactivity = metrics.interactivity.successful
+        # One observation per streamed request, not per token gap.
+        assert interactivity.count == 3
+        expected = 1.0 / (10.0 / 1000.0)
+        assert interactivity.mean == pytest.approx(expected)
+        assert interactivity.median == pytest.approx(expected)
+
+    @pytest.mark.smoke
+    def test_interactivity_is_optional_for_existing_reports(self):
+        """
+        Interactivity carries a default so reports written before it still load.
+
+        ## WRITTEN BY AI ##
+        """
+        streamed = [
+            _make_streamed_request("streamed", SCHEDULE_BASE_TIME, 0.05, 0.15, 8, 11)
+        ]
+        metrics = GenerativeMetrics.compile(
+            _make_accumulator(streamed, SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 10.0)
+        )
+        assert metrics.interactivity is not None
+
+        payload = metrics.model_dump()
+        payload.pop("interactivity", None)
+        restored = GenerativeMetrics.model_validate(payload)
+
+        assert restored.interactivity is None
+
     @pytest.mark.regression
     def test_turn_inter_token_latency_skips_non_streaming_requests(self):
         """
@@ -1794,6 +2154,7 @@ class TestReportedUncertainty:
         "total_token_count",
         "time_to_first_token_ms",
         "time_to_first_output_token_ms",
+        "interactivity",
     )
     # Weighted by output tokens, or derived from event timings, so an interval
     # assuming interchangeable observations would not apply.
