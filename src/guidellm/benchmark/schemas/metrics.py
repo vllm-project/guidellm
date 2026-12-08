@@ -995,7 +995,7 @@ class GenerativeTurnMetrics(StandardBaseDict):
                         total=len(successful) + len(incomplete) + len(errored),
                     ),
                     request_latency=StatusDistributionSummary.from_values_function(
-                        function=lambda req: req.request_latency or 0.0,
+                        function=lambda req: req.request_latency,
                         successful=successful,
                         incomplete=incomplete,
                         errored=errored,
@@ -1659,8 +1659,10 @@ class GenerativeMetrics(StandardBaseDict):
                 start_time=start_time,
                 end_time=end_time,
             ),
+            # A request without an end time, such as one cancelled mid-flight,
+            # has no latency. It is skipped rather than recorded as zero.
             request_latency=StatusDistributionSummary.from_values_function(
-                function=lambda req: req.request_latency or 0.0,
+                function=lambda req: req.request_latency,
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,

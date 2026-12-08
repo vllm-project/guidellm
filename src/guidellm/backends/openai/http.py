@@ -222,17 +222,23 @@ class OpenAIHTTPBackend(Backend):
             request_kwargs,
         ) = await self._prepare_resolve_request(request, history)
 
-        if not arguments.stream:
-            async for item in self._resolve_non_streaming(
+        resolver = (
+            self._resolve_streaming if arguments.stream else self._resolve_non_streaming
+        )
+
+        try:
+            async for item in resolver(
                 request, request_info, request_handler, arguments, request_kwargs
             ):
                 yield item
-            return
-
-        async for item in self._resolve_streaming(
-            request, request_info, request_handler, arguments, request_kwargs
-        ):
-            yield item
+        except Exception:
+            # A request that fails after it was sent still ended when the failure
+            # arrived. Without an end time its latency is unknown, which is what
+            # an error status, a timeout or a dropped stream would otherwise leave.
+            timings = request_info.timings
+            if timings.request_start is not None and timings.request_end is None:
+                timings.request_end = time.time()
+            raise
 
     async def _prepare_resolve_request(
         self,
