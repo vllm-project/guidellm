@@ -92,7 +92,7 @@ class TestOverSaturationConstraintInternal:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time - i,
+                start_scheduling_time=start_time - i,
                 processing_requests=i,
             )
             request = RequestInfo(
@@ -166,7 +166,7 @@ class TestOverSaturationConstraint:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
 
@@ -198,7 +198,7 @@ class TestOverSaturationConstraint:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=5,
         )
 
@@ -227,7 +227,7 @@ class TestOverSaturationConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time - i,
+                start_scheduling_time=start_time - i,
                 processing_requests=i * 2,
             )
             request = RequestInfo(
@@ -248,7 +248,7 @@ class TestOverSaturationConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time - i - 10.0,
+                start_scheduling_time=start_time - i - 10.0,
                 processing_requests=5,
             )
             request = RequestInfo(
@@ -264,7 +264,7 @@ class TestOverSaturationConstraint:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=40,
         )
 
@@ -296,7 +296,7 @@ class TestOverSaturationConstraint:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=100,  # High concurrent requests
         )
 
@@ -455,7 +455,7 @@ class TestOverSaturationConstraintInitializer:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             created_requests=5,
             processed_requests=5,
             processing_requests=3,
@@ -558,7 +558,7 @@ class TestOverSaturationNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             processing_requests=4,
         )
         constraint(state, None)

@@ -2364,7 +2364,7 @@ class TestTurnMetrics:
         metrics = SchedulerMetrics.compile(
             accumulator,
             SchedulerState(
-                start_time=SCHEDULE_BASE_TIME,
+                start_scheduling_time=SCHEDULE_BASE_TIME,
                 generation_delay_samples=[0.1, 0.2, 0.3],
             ),
         )
@@ -2384,7 +2384,7 @@ class TestTurnMetrics:
         accumulator = _make_accumulator([], SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 10)
 
         metrics = SchedulerMetrics.compile(
-            accumulator, SchedulerState(start_time=SCHEDULE_BASE_TIME)
+            accumulator, SchedulerState(start_scheduling_time=SCHEDULE_BASE_TIME)
         )
 
         assert metrics.generation_delay.count == 0
@@ -2405,7 +2405,7 @@ class TestSchedulerMetricsWorkerLoopLag:
         metrics = SchedulerMetrics.compile(
             accumulator,
             SchedulerState(
-                start_time=SCHEDULE_BASE_TIME,
+                start_scheduling_time=SCHEDULE_BASE_TIME,
                 worker_loop_lag_samples=[(0.001, 3.0), (0.01, 1.0)],
             ),
         )
@@ -2422,7 +2422,7 @@ class TestSchedulerMetricsWorkerLoopLag:
         """
         accumulator = _make_accumulator([], SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 10)
         payload = SchedulerMetrics.compile(
-            accumulator, SchedulerState(start_time=SCHEDULE_BASE_TIME)
+            accumulator, SchedulerState(start_scheduling_time=SCHEDULE_BASE_TIME)
         ).model_dump()
         del payload["worker_loop_lag"]
 

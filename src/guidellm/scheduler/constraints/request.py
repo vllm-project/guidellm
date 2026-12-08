@@ -230,7 +230,7 @@ class MaxDurationConstraint(PydanticConstraintInitializer):
             else self.args.seconds[min(current_index, len(self.args.seconds) - 1)]
         )
 
-        start_time = state.start_requests_time or state.start_time
+        start_time = state.start_time
         current_time = time.time()
         elapsed = current_time - start_time
         duration_exceeded = elapsed >= max_duration

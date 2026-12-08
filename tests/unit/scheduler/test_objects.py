@@ -648,8 +648,8 @@ class TestSchedulerState:
     CHECK_KEYS = [
         "node_id",
         "num_processes",
-        "start_time",
-        "end_time",
+        "start_scheduling_time",
+        "end_scheduling_time",
         "end_queuing_time",
         "end_queuing_constraints",
         "end_processing_time",
@@ -673,14 +673,14 @@ class TestSchedulerState:
             {
                 "node_id": 0,
                 "num_processes": 1,
-                "start_time": 1000.0,
+                "start_scheduling_time": 1000.0,
             },
             # Complete configuration with all fields
             {
                 "node_id": 1,
                 "num_processes": 4,
-                "start_time": 2000.0,
-                "end_time": 3000.0,
+                "start_scheduling_time": 2000.0,
+                "end_scheduling_time": 3000.0,
                 "end_queuing_time": 2500.0,
                 "end_queuing_constraints": {
                     "time_limit": SchedulerUpdateAction(
@@ -709,7 +709,7 @@ class TestSchedulerState:
             {
                 "node_id": 2,
                 "num_processes": 2,
-                "start_time": 4000.0,
+                "start_scheduling_time": 4000.0,
                 "created_requests": 50,
                 "processed_requests": 30,
                 "successful_requests": 28,
@@ -719,7 +719,7 @@ class TestSchedulerState:
             {
                 "node_id": 0,
                 "num_processes": 1,
-                "start_time": 0.0,
+                "start_scheduling_time": 0.0,
                 "created_requests": 0,
                 "processed_requests": 0,
                 "successful_requests": 0,
@@ -770,8 +770,8 @@ class TestSchedulerState:
             field_info = fields[field]
             assert field_info.default == 0
 
-        # Check that start_time has a default factory
-        start_time_field = fields["start_time"]
+        # Check that start_scheduling_time has a default factory
+        start_time_field = fields["start_scheduling_time"]
         assert start_time_field.default_factory is not None
 
     @pytest.mark.smoke
@@ -791,8 +791,8 @@ class TestSchedulerState:
         ("field", "value"),
         [
             ("node_id", "not_an_int"),
-            ("start_time", "not_a_float"),
-            ("end_time", [1, 2, 3]),
+            ("start_scheduling_time", "not_a_float"),
+            ("end_scheduling_time", [1, 2, 3]),
             ("created_requests", "not_an_int"),
             ("end_queuing_constraints", "not_a_dict"),
             ("scheduler_constraints", ["not", "a", "dict"]),
@@ -804,7 +804,7 @@ class TestSchedulerState:
         base_kwargs = {
             "node_id": 0,
             "num_processes": 1,
-            "start_time": 1000.0,
+            "start_scheduling_time": 1000.0,
         }
         base_kwargs[field] = value
         with pytest.raises(ValidationError):

@@ -72,7 +72,7 @@ class SchedulerMetrics(StandardBaseDict):
     """
 
     # Overall timings for the scheduler
-    start_time: float = Field(
+    schedule_start_time: float = Field(
         description="Unix timestamp when the benchmark run started"
     )
     request_start_time: float = Field(
@@ -87,7 +87,9 @@ class SchedulerMetrics(StandardBaseDict):
     request_end_time: float = Field(
         description="Unix timestamp when last request completed"
     )
-    end_time: float = Field(description="Unix timestamp when the benchmark run ended")
+    schedule_end_time: float = Field(
+        description="Unix timestamp when the benchmark run ended"
+    )
 
     # Request details tracked by the scheduler
     requests_made: StatusBreakdown[int, int, int, int] = Field(
@@ -164,12 +166,12 @@ class SchedulerMetrics(StandardBaseDict):
         """
         return SchedulerMetrics(
             # Overall timings for the scheduler
-            start_time=scheduler_state.start_time,
+            schedule_start_time=scheduler_state.start_scheduling_time,
             request_start_time=accumulator.timings.finalized_request_start,
             measure_start_time=accumulator.timings.finalized_measure_start,
             measure_end_time=accumulator.timings.finalized_measure_end,
             request_end_time=accumulator.timings.finalized_request_end,
-            end_time=scheduler_state.end_time or -1.0,
+            schedule_end_time=scheduler_state.end_scheduling_time or -1.0,
             # Request details tracked by the scheduler
             requests_made=accumulator.scheduler_metrics.requests_made,
             # Scheduler internal performance timings
