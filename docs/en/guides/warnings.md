@@ -9,16 +9,16 @@ Rules live on the generative metrics configuration, under `metrics.warnings`. Se
 These rules run when `metrics.warnings` is omitted:
 
 - `generation_delay_ttft`:
-  - Warn when the mean `generation_delay` is more than 1% of mean `time_to_first_token_ms.total`.
+  - Warn when the mean `generation_delay` is more than 1% of mean `time_to_first_token_ms.total`, and `strategy_type` is not `trace`.
   - Means that the data generation is lagging by a great enough fraction of the server's TTFT that it's likely slowing down the benchmark. See [Requests load after they are due](troubleshooting.md#requests-load-after-they-are-due).
+- `trace_generation_delay_root_late`:
+  - Trace replay only. Warn when mean `generation_delay` is more than 1% of mean `time_to_first_token_ms.total` and `root_dispatch_delay` is high (mean greater than 0.25 seconds or p95 greater than 0.75 seconds).
+  - Means late first turns coincide with slow dataset generation, so root dispatch delay is likely due to data loading. See [Requests load after they are due](troubleshooting.md#requests-load-after-they-are-due).
 - `worker_loop_lag_ttft`:
   - Warn when the 95th percentile of `worker_loop_lag` is more than 10% of mean `time_to_first_token_ms.total`.
   - This means that GuideLLM's worker event loops ran late, which may overstate time to first token. Run GuideLLM with more CPU, or raise `GUIDELLM__MAX_WORKER_PROCESSES` (default 10). Short bursts, such as every stream of a fixed-length concurrent run receiving its first token at once, can overstate time to first token without raising the 95th percentile.
-- `root_late_p95`:
-  - Warn when the 95th percentile of `root_dispatch_delay` is greater than 0.75 seconds.
-  - This means that the first turn of some conversations arrived later than the scheduler scheduled them, often due to data lag. See [Requests load after they are due](troubleshooting.md#requests-load-after-they-are-due).
-- `root_late_mean`:
-  - Warn when the mean `root_dispatch_delay` is greater than 0.25 seconds.
+- `root_late`:
+  - Warn when the mean of `root_dispatch_delay` is greater than 0.25 seconds or the p95 is greater than 0.75 seconds.
   - This means that the first turn of conversations arrived later than the scheduler scheduled them, often due to data lag. See [Requests load after they are due](troubleshooting.md#requests-load-after-they-are-due).
 - `dataset_incomplete`:
   - Warn when `dataset_incomplete` is true during trace strategies.
@@ -27,6 +27,8 @@ These rules run when `metrics.warnings` is omitted:
   - Warn when `request_totals.errored` is more than 5% of `request_totals.total`.
   - The latency and token tables cover only the requests that succeeded, while the throughput table counts errored requests too. When every request errored, the latency tables have nothing to summarize and the run still finishes normally, so this warning is the signal to check the backend.
 
+On trace replay, `trace_generation_delay_root_late` and `root_late` can both warn, and `generation_delay_ttft` does not run.
+
 See `default_warning_rules()` in `src/guidellm/schemas/benchmark/warnings.py` for where the defaults are set.
 
 ## Rule fields
@@ -34,14 +36,15 @@ See `default_warning_rules()` in `src/guidellm/schemas/benchmark/warnings.py` fo
 Each entry in `metrics.warnings` has:
 
 - `code`: free-form tag stored on the warning. Any string is accepted. Short snake_case tags are the convention, and the tag does not have to match the metric name. Intended for easy identification in the machine readable output.
-- `metric.name`: dotted path into the compiled scheduler metrics or generative metrics.
+- `checks`: optional tree of comparisons. A leaf has `metric`, optional `relative_to`, and `threshold`. A group has `match` (`all` or `any`, default `all`) and nested `checks`. When `checks` is omitted, set top-level `metric`, optional `relative_to`, and `threshold` for one comparison. A rule warns once; the message lists every comparison that passed, and the reported `observed`, `threshold`, `unit`, and `sample_count` come from the first one.
+- `metric.name`: dotted path into the compiled scheduler metrics or generative metrics (top-level shorthand when `checks` is omitted).
 - `metric.statistic`: `mean`, `max`, `p95`, or `sum`. The default is `mean`.
 - `relative_to`: optional second metric. When set, the observed value is `metric / relative_to` and `threshold` is a fraction. When omitted, the observed value is the metric itself and `threshold` is in that metric's units.
 - `threshold`: warn when the observed value is greater than this.
 - `metric.scale` / `relative_to.scale`: multiply the statistic before comparing. The default is `1`. Use `0.001` when a millisecond metric is compared with a seconds metric.
 - `enabled`: set to `false` to keep the rule in the file without reporting it.
 - `note`: extra context printed under the measured sentence. Use it for what to change, or for a link.
-- `when`: optional path and value. The rule runs only when that path equals the value. The comparison uses the value itself, so it can match text such as a strategy type.
+- `when`: optional path and value. The rule runs only when that path matches. Use `equals` or `not_equals`, not both. The comparison uses the value itself, so it can match text such as a strategy type.
 
 A boolean metric compares as true or false. `True` is greater than a threshold of `0`, and `False` is not. The warning unit is `boolean`. A path that ends on a count, such as `request_totals.errored`, is used as that number: the statistic does not apply, the count prints as a whole number, and the warning unit is `count`.
 
@@ -75,6 +78,35 @@ A trace run can warn when the dataset was not fully loaded, and stay quiet for e
     name: strategy_type
     equals: trace
   note: The trace dataset was not fully loaded.
+```
+
+A rule can combine comparisons. This one warns when dataset generation is slow and either root dispatch statistic is high, and runs only on trace replay:
+
+```yaml
+- code: trace_generation_delay_root_late
+  checks:
+    match: all
+    checks:
+      - metric:
+          name: generation_delay
+        relative_to:
+          name: time_to_first_token_ms.total
+          scale: 0.001
+        threshold: 0.01
+      - match: any
+        checks:
+          - metric:
+              name: root_dispatch_delay
+              statistic: mean
+            threshold: 0.25
+          - metric:
+              name: root_dispatch_delay
+              statistic: p95
+            threshold: 0.75
+  when:
+    name: strategy_type
+    equals: trace
+  note: Late first turns coincide with slow dataset generation.
 ```
 
 ## Scenario file

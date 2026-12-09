@@ -28,7 +28,10 @@ from guidellm.schemas.benchmark import (
     MetricsArgs,
     merge_scenario_files,
 )
-from guidellm.schemas.benchmark.warnings import default_warning_rules
+from guidellm.schemas.benchmark.warnings import (
+    WarningCheckGroup,
+    default_warning_rules,
+)
 from guidellm.utils.arg_string import ArgStringParser
 from guidellm.utils.typing import BLANK
 
@@ -978,6 +981,145 @@ class TestMetricsArgsValidation:
 
         assert isinstance(args2.metrics, GenerativeMetricsArgs)
         assert args2.metrics.sample_size == 50
+
+    def test_metrics_warnings_shorthand_preserved_in_serialization(self):
+        """
+        A shorthand warning rule serializes with metric and threshold, not checks.
+
+        ## WRITTEN BY AI ##
+        """
+        args = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": {
+                    "kind": "generative",
+                    "warnings": [
+                        {
+                            "code": "shorthand",
+                            "metric": {"name": "generation_delay"},
+                            "threshold": 0.1,
+                        }
+                    ],
+                },
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        serialized = args.metrics.model_dump(mode="json")
+        rule = serialized["warnings"][0]
+        assert "checks" not in rule
+        assert rule["metric"]["name"] == "generation_delay"
+        assert rule["threshold"] == pytest.approx(0.1)
+
+        reloaded = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": serialized,
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        assert isinstance(reloaded.metrics, GenerativeMetricsArgs)
+        assert reloaded.metrics.warnings[0].checks is None
+        assert reloaded.metrics.warnings[0].metric is not None
+        assert reloaded.metrics.warnings[0].effective_checks() is not None
+
+    def test_metrics_warnings_checks_round_trip(self):
+        """
+        A compound metrics.warnings rule survives serialization and reload.
+
+        ## WRITTEN BY AI ##
+        """
+        args = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": {
+                    "kind": "generative",
+                    "warnings": [
+                        {
+                            "code": "compound",
+                            "checks": {
+                                "match": "any",
+                                "checks": [
+                                    {
+                                        "metric": {
+                                            "name": "root_dispatch_delay",
+                                            "statistic": "mean",
+                                        },
+                                        "threshold": 0.25,
+                                    },
+                                    {
+                                        "metric": {
+                                            "name": "root_dispatch_delay",
+                                            "statistic": "p95",
+                                        },
+                                        "threshold": 0.75,
+                                    },
+                                ],
+                            },
+                        }
+                    ],
+                },
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        assert isinstance(args.metrics, GenerativeMetricsArgs)
+        assert isinstance(args.metrics.warnings[0].checks, WarningCheckGroup)
+
+        serialized = args.metrics.model_dump(mode="json")
+        reloaded = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": serialized,
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        assert reloaded.metrics.warnings == args.metrics.warnings
+
+    def test_metrics_warnings_reject_mixed_forms(self):
+        """
+        A warning rule cannot set both checks and the top-level shorthand.
+
+        ## WRITTEN BY AI ##
+        """
+        with pytest.raises(ValidationError):
+            BenchmarkArgs.model_validate(
+                {
+                    "backend": {
+                        "kind": "openai_http",
+                        "target": "http://localhost:8000",
+                    },
+                    "metrics": {
+                        "kind": "generative",
+                        "warnings": [
+                            {
+                                "code": "mixed",
+                                "metric": {"name": "generation_delay"},
+                                "threshold": 0.1,
+                                "checks": {
+                                    "metric": {"name": "generation_delay"},
+                                    "threshold": 0.1,
+                                },
+                            }
+                        ],
+                    },
+                    **_PIPELINE_DEFAULTS,
+                }
+            )
 
     def test_invalid_metrics_kind_raises(self):
         """

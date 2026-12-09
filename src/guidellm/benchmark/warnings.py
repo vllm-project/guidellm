@@ -7,6 +7,7 @@ hard-coded.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
@@ -16,6 +17,8 @@ from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.logger import logger
 from guidellm.schemas.benchmark.warnings import (
     MetricRef,
+    WarningCheckComparison,
+    WarningCheckNode,
     WarningCondition,
     WarningRuleArgs,
     WarningStatistic,
@@ -42,11 +45,12 @@ class BenchmarkWarningAnalyzer:
         """
         Return warnings whose observed value exceeded the rule threshold.
 
-        A rule with ``relative_to`` compares the ratio of two metrics. A rule
-        without it compares the metric itself. A path that names a missing
-        field is logged and reported here, because the interactive progress
-        display clears stderr when it finishes. A field that is present but
-        null is skipped.
+        A rule is a tree of comparisons joined with ``all`` or ``any``. A leaf
+        with ``relative_to`` compares the ratio of two metrics; a leaf without
+        it compares the metric itself. A path that names a missing field is
+        logged and reported here, because the interactive progress display
+        clears stderr when it finishes. A field that is present but null is
+        skipped.
 
         :param scheduler_metrics: Compiled scheduler timings
         :param metrics: Compiled request metrics
@@ -73,7 +77,7 @@ def _evaluate_rule(
     """
     Evaluate one rule and append any warning it produces.
 
-    :param rule: Metric, optional baseline metric, and threshold
+    :param rule: Check tree, optional ``when`` condition, and note
     :param warnings: Warnings collected for this benchmark
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
@@ -88,27 +92,21 @@ def _evaluate_rule(
     ):
         return
 
-    observed = _resolve_metric(
+    checks = rule.effective_checks()
+    if checks is None:
+        return
+
+    passed, leaves = _evaluate_check_node(
+        checks,
         rule,
-        rule.metric,
         warnings,
         scheduler_metrics=scheduler_metrics,
         metrics=metrics,
     )
-    if observed is None or observed.count == 0:
+    if not passed or not leaves:
         return
 
-    warning = (
-        _absolute_warning(rule, observed)
-        if rule.relative_to is None
-        else _ratio_warning(
-            rule,
-            observed,
-            warnings,
-            scheduler_metrics=scheduler_metrics,
-            metrics=metrics,
-        )
-    )
+    warning = _warning_from_comparisons(rule, leaves)
     if warning is not None:
         warnings.append(warning)
 
@@ -141,87 +139,216 @@ def _when_matches(
     )
 
 
-def _absolute_warning(
+@dataclass
+class _ComparisonLeaf:
+    """One comparison that passed and contributes to the warning message."""
+
+    comparison: WarningCheckComparison
+    observed: _MetricValue
+    ratio: float | None
+    baseline: _MetricValue | None
+
+
+def _evaluate_check_node(
+    node: WarningCheckNode,
     rule: WarningRuleArgs,
-    observed: _MetricValue,
-) -> BenchmarkWarning | None:
-    """
-    Warn when a single metric exceeds its threshold.
-
-    :param rule: Rule without a baseline metric
-    :param observed: Resolved primary metric
-    :return: The warning, or None when the value is within the threshold
-    """
-    if observed.value <= rule.threshold:
-        return None
-    return BenchmarkWarning(
-        code=rule.code,
-        message=(
-            _boolean_message(rule.metric, observed.value)
-            if observed.boolean
-            else _count_message(rule.metric, observed.value, rule.threshold)
-            if observed.integer
-            else _absolute_message(
-                rule.metric, observed.value, observed.count, rule.threshold
-            )
-        ),
-        observed=observed.value,
-        threshold=rule.threshold,
-        unit=(
-            "boolean"
-            if observed.boolean
-            else "count"
-            if observed.integer
-            else "seconds"
-        ),
-        sample_count=observed.count,
-        note=rule.note,
-    )
-
-
-def _ratio_warning(
-    rule: WarningRuleArgs,
-    observed: _MetricValue,
     warnings: list[BenchmarkWarning],
     *,
     scheduler_metrics: SchedulerMetrics,
     metrics: GenerativeMetrics,
-) -> BenchmarkWarning | None:
+) -> tuple[bool, list[_ComparisonLeaf]]:
     """
-    Warn when metric / relative_to exceeds the threshold.
+    Evaluate one comparison or group node.
 
-    :param rule: Rule with a baseline metric
-    :param observed: Resolved primary metric
+    Every child is evaluated even when an earlier child decides the result, so
+    the message can list each passing comparison and a missing path in any
+    branch is still logged.
+
+    :param node: Comparison or group from the rule tree
+    :param rule: Parent rule, used when logging unknown metric paths
+    :param warnings: Warnings collected for this benchmark
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
-    :return: The warning, or None when the baseline is missing or the ratio
-        is within the threshold
+    :return: Whether the node passed and the comparisons that contributed
     """
-    if rule.relative_to is None:
+    if isinstance(node, WarningCheckComparison):
+        leaf = _try_comparison(
+            node,
+            rule,
+            warnings,
+            scheduler_metrics=scheduler_metrics,
+            metrics=metrics,
+        )
+        if leaf is None:
+            return False, []
+        return True, [leaf]
+
+    child_results = [
+        _evaluate_check_node(
+            child,
+            rule,
+            warnings,
+            scheduler_metrics=scheduler_metrics,
+            metrics=metrics,
+        )
+        for child in node.checks
+    ]
+    if node.match == "any":
+        passing = [result for result in child_results if result[0]]
+        if not passing:
+            return False, []
+        any_leaves: list[_ComparisonLeaf] = []
+        for _, child_leaves in passing:
+            any_leaves.extend(child_leaves)
+        return True, any_leaves
+
+    if not all(passed for passed, _ in child_results):
+        return False, []
+    all_leaves: list[_ComparisonLeaf] = []
+    for _, child_leaves in child_results:
+        all_leaves.extend(child_leaves)
+    return True, all_leaves
+
+
+def _try_comparison(
+    comparison: WarningCheckComparison,
+    rule: WarningRuleArgs,
+    warnings: list[BenchmarkWarning],
+    *,
+    scheduler_metrics: SchedulerMetrics,
+    metrics: GenerativeMetrics,
+) -> _ComparisonLeaf | None:
+    """
+    Return a leaf when the comparison exceeds its threshold.
+
+    :param comparison: Metric and threshold to evaluate
+    :param rule: Parent rule, used when logging unknown metric paths
+    :param warnings: Warnings collected for this benchmark
+    :param scheduler_metrics: Compiled scheduler timings
+    :param metrics: Compiled request metrics
+    :return: The passing comparison, or None when it does not pass
+    """
+    observed = _resolve_metric(
+        rule,
+        comparison.metric,
+        warnings,
+        scheduler_metrics=scheduler_metrics,
+        metrics=metrics,
+    )
+    if observed is None or observed.count == 0:
         return None
+    if comparison.relative_to is None:
+        if observed.value <= comparison.threshold:
+            return None
+        return _ComparisonLeaf(
+            comparison=comparison,
+            observed=observed,
+            ratio=None,
+            baseline=None,
+        )
 
     baseline = _resolve_metric(
         rule,
-        rule.relative_to,
+        comparison.relative_to,
         warnings,
         scheduler_metrics=scheduler_metrics,
         metrics=metrics,
     )
     if baseline is None or baseline.count == 0 or baseline.value <= 0:
         return None
-
     ratio = observed.value / baseline.value
-    if ratio <= rule.threshold:
+    if ratio <= comparison.threshold:
         return None
+    return _ComparisonLeaf(
+        comparison=comparison,
+        observed=observed,
+        ratio=ratio,
+        baseline=baseline,
+    )
+
+
+def _warning_from_comparisons(
+    rule: WarningRuleArgs,
+    leaves: list[_ComparisonLeaf],
+) -> BenchmarkWarning | None:
+    """
+    Build one warning from every comparison that made the check tree pass.
+
+    The message lists every passing comparison in configuration order. The
+    machine-readable fields come from the first passing comparison.
+
+    :param rule: Rule that fired
+    :param leaves: Passing comparisons in configuration order
+    :return: The warning to append, or None when there are no leaves
+    """
+    if not leaves:
+        return None
+
+    message_parts: list[str] = []
+    for leaf in leaves:
+        comparison = leaf.comparison
+        if (
+            leaf.ratio is not None
+            and leaf.baseline is not None
+            and comparison.relative_to is not None
+        ):
+            message_parts.append(
+                _ratio_message(
+                    comparison.metric,
+                    leaf.observed,
+                    comparison.relative_to,
+                    leaf.baseline,
+                    leaf.ratio,
+                    comparison.threshold,
+                )
+            )
+        elif leaf.observed.boolean:
+            message_parts.append(
+                _boolean_message(comparison.metric, leaf.observed.value)
+            )
+        elif leaf.observed.integer:
+            message_parts.append(
+                _count_message(
+                    comparison.metric,
+                    leaf.observed.value,
+                    comparison.threshold,
+                )
+            )
+        else:
+            message_parts.append(
+                _absolute_message(
+                    comparison.metric,
+                    leaf.observed.value,
+                    leaf.observed.count,
+                    comparison.threshold,
+                )
+            )
+
+    first = leaves[0]
+    first_comparison = first.comparison
+    if first.ratio is not None:
+        return BenchmarkWarning(
+            code=rule.code,
+            message=" ".join(message_parts),
+            observed=first.ratio,
+            threshold=first_comparison.threshold,
+            unit="ratio",
+            sample_count=first.observed.count,
+            note=rule.note,
+        )
     return BenchmarkWarning(
         code=rule.code,
-        message=_ratio_message(
-            rule.metric, observed, rule.relative_to, baseline, ratio, rule.threshold
+        message=" ".join(message_parts),
+        observed=first.observed.value,
+        threshold=first_comparison.threshold,
+        unit=(
+            "boolean"
+            if first.observed.boolean
+            else "count"
+            if first.observed.integer
+            else "seconds"
         ),
-        observed=ratio,
-        threshold=rule.threshold,
-        unit="ratio",
-        sample_count=observed.count,
+        sample_count=first.observed.count,
         note=rule.note,
     )
 
@@ -253,7 +380,7 @@ def _log_unknown_metric(
             code="unknown_metric",
             message=message,
             observed=0.0,
-            threshold=rule.threshold,
+            threshold=rule.threshold if rule.threshold is not None else 0.0,
             unit="seconds",
             sample_count=0,
         )
@@ -411,10 +538,10 @@ def _condition_matches(
     Compare one path with the value a rule requires.
 
     :param rule: Rule that named the path, logged when the path is missing
-    :param condition: Path and the value it must equal
+    :param condition: Path and the value it must match
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
-    :return: Whether the path equals the value. A missing path does not match.
+    :return: Whether the path matches the value. A missing path does not match.
     """
     root = _metric_root(
         rule,
@@ -428,7 +555,11 @@ def _condition_matches(
     node = _walk_path(rule, root, condition.name, warnings)
     if node is None:
         return False
-    return _values_equal(node, condition.equals)
+    if condition.not_equals is not None:
+        return not _values_equal(node, condition.not_equals)
+    if condition.equals is not None:
+        return _values_equal(node, condition.equals)
+    return False
 
 
 def _values_equal(left: Any, right: str | float | int | bool) -> bool:

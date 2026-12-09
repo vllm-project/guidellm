@@ -36,6 +36,8 @@ from guidellm.schemas import (
 )
 from guidellm.schemas.benchmark.warnings import (
     MetricRef,
+    WarningCheckComparison,
+    WarningCheckGroup,
     WarningCondition,
     WarningRuleArgs,
     default_warning_rules,
@@ -366,6 +368,280 @@ def test_generation_delay_warns_as_a_fraction_of_ttft():
     assert quiet == []
 
 
+def _trace_attribution_rule() -> WarningRuleArgs:
+    """
+    :return: The built-in trace generation-delay attribution rule
+
+    ## WRITTEN BY AI ##
+    """
+    for rule in default_warning_rules():
+        if rule.code == "trace_generation_delay_root_late":
+            return rule
+    raise AssertionError(
+        "trace_generation_delay_root_late not in default_warning_rules"
+    )
+
+
+def _root_late_rule() -> WarningRuleArgs:
+    """
+    :return: The built-in root dispatch delay rule
+
+    ## WRITTEN BY AI ##
+    """
+    for rule in default_warning_rules():
+        if rule.code == "root_late":
+            return rule
+    raise AssertionError("root_late not in default_warning_rules")
+
+
+def _generation_delay_ttft_default_rule() -> WarningRuleArgs:
+    """
+    :return: The built-in generation-delay vs TTFT rule
+
+    ## WRITTEN BY AI ##
+    """
+    for rule in default_warning_rules():
+        if rule.code == "generation_delay_ttft":
+            return rule
+    raise AssertionError("generation_delay_ttft not in default_warning_rules")
+
+
+@pytest.mark.sanity
+def test_default_warning_rule_order_and_structure():
+    """
+    The default rules keep their order and use the expected check trees.
+
+    ## WRITTEN BY AI ##
+    """
+    rules = default_warning_rules()
+    assert [rule.code for rule in rules] == [
+        "generation_delay_ttft",
+        "trace_generation_delay_root_late",
+        "worker_loop_lag_ttft",
+        "root_late",
+        "dataset_incomplete",
+        "error_rate",
+    ]
+    by_code = {rule.code: rule for rule in rules}
+    generation_delay_ttft = by_code["generation_delay_ttft"]
+    assert generation_delay_ttft.when is not None
+    assert generation_delay_ttft.when.not_equals == "trace"
+    attribution = by_code["trace_generation_delay_root_late"]
+    assert isinstance(attribution.checks, WarningCheckGroup)
+    assert attribution.checks.match == "all"
+    root_late = by_code["root_late"]
+    assert isinstance(root_late.checks, WarningCheckGroup)
+    assert root_late.checks.match == "any"
+    assert by_code["worker_loop_lag_ttft"].threshold == pytest.approx(0.1)
+    assert by_code["error_rate"].threshold == pytest.approx(0.05)
+    assert "root_late_p95" not in by_code
+    assert "root_late_mean" not in by_code
+
+
+@pytest.mark.sanity
+def test_trace_attribution_warns_when_generation_and_root_delay_are_high():
+    """
+    Trace attribution fires when generation delay and root dispatch are both high.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_trace_attribution_rule()],
+        TraceReplayStrategy(),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+        requests=[_request(start=1.0, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.code == "trace_generation_delay_root_late"
+    assert warning.unit == "ratio"
+    assert warning.observed == pytest.approx(0.02)
+    assert warning.threshold == pytest.approx(0.01)
+    assert warning.sample_count == 1
+    assert "2%" in warning.message
+    assert "mean root dispatch delay was 1.000s" in warning.message
+    assert "threshold 0.250s" in warning.message
+
+
+@pytest.mark.sanity
+def test_trace_attribution_quiet_when_only_generation_delay_is_high():
+    """
+    High generation delay alone does not fire the trace attribution rule.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_trace_attribution_rule()],
+        TraceReplayStrategy(),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+        requests=[_request(start=0.01, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.sanity
+def test_trace_attribution_quiet_when_only_root_dispatch_is_high():
+    """
+    High root dispatch delay alone does not fire the trace attribution rule.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_trace_attribution_rule()],
+        TraceReplayStrategy(),
+        [0.0001],
+        [],
+        time_to_first_token_ms=[100.0],
+        requests=[_request(start=1.0, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.sanity
+def test_generation_delay_ttft_default_skips_trace():
+    """
+    The default TTFT generation-delay rule does not run on trace replay.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        default_warning_rules(),
+        TraceReplayStrategy(),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+        requests=[_request(start=1.0, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert [warning.code for warning in warnings] == [
+        "trace_generation_delay_root_late",
+        "root_late",
+    ]
+
+
+@pytest.mark.sanity
+def test_generation_delay_ttft_default_runs_on_concurrent():
+    """
+    The default TTFT generation-delay rule still runs on concurrent profiles.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_generation_delay_ttft_default_rule()],
+        ConcurrentStrategy(streams=1),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+    )
+
+    assert len(warnings) == 1
+    assert warnings[0].code == "generation_delay_ttft"
+
+
+@pytest.mark.sanity
+def test_when_not_equals_skips_matching_strategy():
+    """
+    A when.not_equals condition runs the rule on every other strategy type.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = _generation_delay_ttft_default_rule()
+    quiet = _analyze(
+        [rule],
+        TraceReplayStrategy(),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+    )
+    warned = _analyze(
+        [rule],
+        ConcurrentStrategy(streams=1),
+        [0.002],
+        [],
+        time_to_first_token_ms=[100.0],
+    )
+
+    assert quiet == []
+    assert len(warned) == 1
+
+
+@pytest.mark.sanity
+def test_root_late_warns_when_mean_exceeds_threshold():
+    """
+    root_late fires when mean root dispatch delay is high.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_root_late_rule()],
+        TraceReplayStrategy(),
+        [],
+        [],
+        requests=[_request(start=0.3, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.code == "root_late"
+    assert warning.unit == "seconds"
+    assert warning.observed == pytest.approx(0.3)
+    assert warning.sample_count == 1
+    assert "mean root dispatch delay" in warning.message
+    assert "p95 root dispatch delay" not in warning.message
+
+
+@pytest.mark.sanity
+def test_root_late_warns_when_p95_exceeds_threshold():
+    """
+    root_late fires when p95 root dispatch delay is high even if mean is low.
+
+    ## WRITTEN BY AI ##
+    """
+    requests = [_request(start=0.0, targeted=0.0) for _ in range(18)]
+    requests.extend(_request(start=1.0, targeted=0.0) for _ in range(2))
+
+    warnings = _analyze(
+        [_root_late_rule()],
+        TraceReplayStrategy(),
+        [],
+        [],
+        requests=requests,
+    )
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.code == "root_late"
+    assert warning.observed == pytest.approx(1.0)
+    assert warning.sample_count == 20
+    assert "p95 root dispatch delay" in warning.message
+    assert "mean root dispatch delay" not in warning.message
+
+
+@pytest.mark.sanity
+def test_root_late_quiet_when_mean_and_p95_are_low():
+    """
+    root_late stays quiet when both statistics are under their bars.
+
+    ## WRITTEN BY AI ##
+    """
+    warnings = _analyze(
+        [_root_late_rule()],
+        TraceReplayStrategy(),
+        [],
+        [],
+        requests=[_request(start=0.01, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert warnings == []
+
+
 @pytest.mark.sanity
 def test_ratio_message_keeps_sub_millisecond_precision():
     """
@@ -500,6 +776,176 @@ def test_count_rule_compares_the_count_itself():
     assert warning.sample_count == 3
     assert warning.message == "request totals.errored was 3 (threshold 2.5)."
     assert quiet == []
+
+
+@pytest.mark.sanity
+def test_checks_based_error_rate_matches_shorthand():
+    """
+    A checks-based ratio produces the same warning as the top-level shorthand.
+
+    ## WRITTEN BY AI ##
+    """
+    explicit = WarningRuleArgs(
+        code="error_rate",
+        checks=WarningCheckComparison(
+            metric=MetricRef(name="request_totals.errored"),
+            relative_to=MetricRef(name="request_totals.total"),
+            threshold=0.05,
+        ),
+    )
+    shorthand = _analyze(
+        [_error_rate_rule(0.05)],
+        ConcurrentStrategy(streams=1),
+        [],
+        [],
+        request_totals=_totals(errored=10, total=10),
+    )
+    checks_based = _analyze(
+        [explicit],
+        ConcurrentStrategy(streams=1),
+        [],
+        [],
+        request_totals=_totals(errored=10, total=10),
+    )
+
+    assert len(checks_based) == 1
+    assert checks_based[0] == shorthand[0]
+    assert checks_based[0].message == (
+        "request totals.errored was 100% of request totals.total "
+        "(10 / 10; threshold 5%)."
+    )
+
+
+@pytest.mark.sanity
+def test_checks_based_count_leaf_uses_the_count_unit():
+    """
+    A count leaf inside a check tree prints and counts like the shorthand.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="any_error",
+        checks=WarningCheckComparison(
+            metric=MetricRef(name="request_totals.errored"),
+            threshold=2.5,
+        ),
+    )
+    warned = _analyze(
+        [rule],
+        ConcurrentStrategy(streams=1),
+        [],
+        [],
+        request_totals=_totals(errored=3, total=10),
+    )
+
+    assert len(warned) == 1
+    warning = warned[0]
+    assert warning.unit == "count"
+    assert warning.observed == pytest.approx(3.0)
+    assert warning.sample_count == 3
+    assert warning.message == "request totals.errored was 3 (threshold 2.5)."
+
+
+@pytest.mark.sanity
+def test_mixed_units_in_one_group_use_the_first_passing_leaf():
+    """
+    Every passing leaf is described, but the record follows the first leaf.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="mixed",
+        checks=WarningCheckGroup(
+            match="any",
+            checks=[
+                WarningCheckComparison(
+                    metric=MetricRef(name="generation_delay", statistic="mean"),
+                    relative_to=MetricRef(
+                        name="request_latency.total", statistic="mean"
+                    ),
+                    threshold=0.25,
+                ),
+                WarningCheckComparison(
+                    metric=MetricRef(name="request_totals.errored"),
+                    threshold=2,
+                ),
+            ],
+        ),
+    )
+    warnings = _analyze(
+        [rule],
+        ConcurrentStrategy(streams=1),
+        [0.04, 0.04],
+        [0.10, 0.10],
+        request_totals=_totals(errored=3, total=10),
+    )
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.unit == "ratio"
+    assert warning.observed == pytest.approx(0.4)
+    assert warning.sample_count == 2
+    assert "40%" in warning.message
+    assert "request totals.errored was 3" in warning.message
+
+
+@pytest.mark.sanity
+def test_count_leaf_with_zero_count_is_skipped():
+    """
+    A count of zero does not pass even a threshold of zero.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="any_error",
+        checks=WarningCheckComparison(
+            metric=MetricRef(name="request_totals.errored"),
+            threshold=0,
+        ),
+    )
+    warnings = _analyze(
+        [rule],
+        ConcurrentStrategy(streams=1),
+        [],
+        [],
+        request_totals=_totals(errored=0, total=10),
+    )
+
+    assert warnings == []
+
+
+@pytest.mark.sanity
+def test_unknown_metric_in_all_group_does_not_fire_rule():
+    """
+    One unknown branch fails an all group and is reported on its own.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="compound",
+        checks=WarningCheckGroup(
+            match="all",
+            checks=[
+                WarningCheckComparison(
+                    metric=MetricRef(name="root_dispatch_delay", statistic="mean"),
+                    threshold=0.1,
+                ),
+                WarningCheckComparison(
+                    metric=MetricRef(name="generation_dealy", statistic="mean"),
+                    threshold=0.1,
+                ),
+            ],
+        ),
+    )
+    warnings = _analyze(
+        [rule],
+        TraceReplayStrategy(),
+        [],
+        [],
+        requests=[_request(start=1.0, targeted=0.0, preceding_nodes=0)],
+    )
+
+    assert [warning.code for warning in warnings] == ["unknown_metric"]
 
 
 @pytest.mark.sanity
