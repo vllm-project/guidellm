@@ -141,8 +141,7 @@ test = [
     "pytest-mock~=3.17.0",
     "pytest-rerunfailures~=16.7.0",
     "pytest-timeout~=2.4.0",
-    "pytest-httpx2~=1.0.0",
-    "respx~=0.23.1",
+    "httpx2-respx~=1.1.0",
     "trio~=0.34.0",
     "logot~=1.7.0",
 ]
