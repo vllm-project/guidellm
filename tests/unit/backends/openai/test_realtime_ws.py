@@ -10,8 +10,8 @@ import contextlib
 import json
 from typing import Any
 
+import httpx2_respx
 import pytest
-import respx
 from pydantic import ValidationError
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -21,6 +21,8 @@ from guidellm.backends.openai.websocket import OpenAIWebSocketBackend
 from guidellm.schemas import GenerationRequest, RequestInfo, RequestTimings
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from tests.unit.testing_utils import wait_until
+
+pytestmark = pytest.mark.respx(assert_all_called=True)
 
 
 @pytest.fixture(autouse=True)
@@ -523,8 +525,10 @@ async def test_excessive_ignored_events_raises(
 
 
 @pytest.mark.asyncio
-async def test_available_models_parses_response(httpx2_mock: respx.Router) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(
+async def test_available_models_parses_response(
+    respx_mock: httpx2_respx.Router,
+) -> None:
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(
         json={"data": [{"id": "a"}, {"id": "b"}]}
     )
     be = _make_ws_backend(
@@ -538,9 +542,9 @@ async def test_available_models_parses_response(httpx2_mock: respx.Router) -> No
 
 @pytest.mark.asyncio
 async def test_resolve_raises_when_no_model_and_empty_catalog(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
     be = _make_ws_backend(
         target="http://127.0.0.1:9",
         model="",

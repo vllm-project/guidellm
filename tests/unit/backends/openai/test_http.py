@@ -16,8 +16,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 import httpcore2
 import httpx2
+import httpx2_respx
 import pytest
-import respx
 from pydantic import ValidationError
 
 from guidellm.backends.backend import Backend
@@ -40,6 +40,8 @@ from guidellm.schemas import (
 )
 from guidellm.schemas.backends import OpenAIHTTPBackendArgs
 from tests.unit.testing_utils import async_timeout
+
+pytestmark = pytest.mark.respx(assert_all_called=True)
 
 
 async def _async_stream_chunks(chunks: Iterable[bytes]) -> AsyncIterator[bytes]:
@@ -429,9 +431,9 @@ class TestOpenAIHTTPBackend:
     @pytest.mark.sanity
     @pytest.mark.asyncio
     @async_timeout(10.0)
-    async def test_available_models(self, httpx2_mock: respx.Router):
+    async def test_available_models(self, respx_mock: httpx2_respx.Router):
         """Test available_models method."""
-        httpx2_mock.route(url="http://test/v1/models").respond(
+        respx_mock.route(url="http://test/v1/models").respond(
             json={"data": [{"id": "test-model1"}, {"id": "test-model2"}]}
         )
 
@@ -467,9 +469,9 @@ class TestOpenAIHTTPBackend:
     @pytest.mark.regression
     @pytest.mark.asyncio
     @async_timeout(10.0)
-    async def test_validate_with_model(self, httpx2_mock: respx.Router):
+    async def test_validate_with_model(self, respx_mock: httpx2_respx.Router):
         """Test validate method when model is set."""
-        httpx2_mock.route(url="http://test/health", method="GET").respond(headers={})
+        respx_mock.route(url="http://test/health", method="GET").respond(headers={})
 
         backend = _make_backend(target="http://test", model="test-model")
         await backend.process_startup()
@@ -531,7 +533,7 @@ class TestOpenAIHTTPBackend:
     @pytest.mark.regression
     @pytest.mark.asyncio
     @async_timeout(10.0)
-    async def test_resolve_with_history(self, httpx2_mock: respx.Router):
+    async def test_resolve_with_history(self, respx_mock: httpx2_respx.Router):
         """Test resolve method handles conversation history."""
         backend = _make_backend(
             target="http://test",
@@ -540,7 +542,7 @@ class TestOpenAIHTTPBackend:
         )
 
         # Mock the models endpoint
-        httpx2_mock.route(url="http://test/v1/models").respond(
+        respx_mock.route(url="http://test/v1/models").respond(
             json={"data": [{"id": "test-model"}]}
         )
 
@@ -565,7 +567,7 @@ class TestOpenAIHTTPBackend:
         ]
 
         # Mock the completions endpoint
-        httpx2_mock.route(url="http://test/v1/completions").respond(
+        respx_mock.route(url="http://test/v1/completions").respond(
             json={
                 "choices": [{"text": "response"}],
                 "usage": {"prompt_tokens": 5, "completion_tokens": 3},
@@ -578,14 +580,16 @@ class TestOpenAIHTTPBackend:
 
         assert len(results) > 0
         # Verify the prompt includes history
-        last_request = httpx2_mock.calls.last.request
+        last_request = respx_mock.calls.last.request
         body = json.loads(last_request.content)
         assert "hi world" in body["prompt"]
 
     @pytest.mark.regression
     @pytest.mark.asyncio
     @async_timeout(10.0)
-    async def test_resolve_invalid_request_format(self, httpx2_mock: respx.Router):
+    async def test_resolve_invalid_request_format(
+        self, respx_mock: httpx2_respx.Router
+    ):
         """Test resolve method raises error for invalid request type."""
         with pytest.raises(ValidationError):
             _make_backend(
@@ -596,7 +600,7 @@ class TestOpenAIHTTPBackend:
     @pytest.mark.regression
     @pytest.mark.asyncio
     @async_timeout(10.0)
-    async def test_resolve_not_in_process(self, httpx2_mock: respx.Router):
+    async def test_resolve_not_in_process(self, respx_mock: httpx2_respx.Router):
         """Test resolve method raises error when backend is not started."""
         backend = _make_backend(target="http://test", request_format="/v1/completions")
 
@@ -619,11 +623,11 @@ class TestOpenAIHTTPBackend:
     @async_timeout(10.0)
     async def test_resolve_text_completions(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
     ):
         """Test resolve method for text completions."""
-        httpx2_mock.route(url="http://test/v1/completions").respond(
+        respx_mock.route(url="http://test/v1/completions").respond(
             json={"choices": [{"text": "Hello world"}]}
         )
 
@@ -667,11 +671,11 @@ class TestOpenAIHTTPBackend:
     @async_timeout(10.0)
     async def test_resolve_chat_completions(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
     ):
         """Test resolve method for chat completions."""
-        httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        respx_mock.route(url="http://test/v1/chat/completions").respond(
             json={"choices": [{"message": {"content": "Response"}}]}
         )
 
@@ -718,11 +722,11 @@ class TestOpenAIHTTPBackend:
     @async_timeout(10.0)
     async def test_resolve_with_files(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
     ):
         """Test resolve method with file uploads."""
-        httpx2_mock.route(url="http://test/v1/audio/transcriptions").respond(
+        respx_mock.route(url="http://test/v1/audio/transcriptions").respond(
             json={"choices": [{"message": {"content": "Response"}}]}
         )
 
@@ -765,11 +769,11 @@ class TestOpenAIHTTPBackend:
     @async_timeout(10.0)
     async def test_resolve_stream(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
     ):
         """Test resolve method handles asyncio.CancelledError during streaming."""
-        httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        respx_mock.route(url="http://test/v1/chat/completions").respond(
             content=_async_stream_chunks(
                 [
                     b'data: {"choices": [{"delta": {"content": "Hello"}}]}\n\n',
@@ -820,7 +824,7 @@ class TestOpenAIHTTPBackend:
     @async_timeout(10.0)
     async def test_resolve_filters_none_from_request_body(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
     ):
         """
@@ -831,7 +835,7 @@ class TestOpenAIHTTPBackend:
 
         ### WRITTEN BY AI ###
         """
-        route = httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        route = respx_mock.route(url="http://test/v1/chat/completions").respond(
             json={"choices": [{"message": {"content": "Response"}}]}
         )
 
@@ -898,7 +902,7 @@ class TestOpenAIHTTPBackend:
     )
     async def test_non_streaming_missing_tool_call_stop_behavior(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
         mock_request_handler,
         behavior: Literal["ignore_stop", "error_stop"],
         expected_error: type[BaseException],
@@ -908,7 +912,7 @@ class TestOpenAIHTTPBackend:
 
         ## WRITTEN BY AI ##
         """
-        httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        respx_mock.route(url="http://test/v1/chat/completions").respond(
             json={"choices": [{"message": {"content": "no tool call"}}]}
         )
         backend = _make_backend(
@@ -1171,7 +1175,7 @@ class TestCheckToolCallExpectations:
     @async_timeout(10.0)
     async def test_resolve_stream_reasoning_tokens_ttft(
         self,
-        httpx2_mock: respx.Router,
+        respx_mock: httpx2_respx.Router,
     ):
         """
         Test that TTFT is measured correctly when reasoning tokens arrive first.
@@ -1200,7 +1204,7 @@ class TestCheckToolCallExpectations:
             b"data: [DONE]\n\n",
         ]
 
-        httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+        respx_mock.route(url="http://test/v1/chat/completions").respond(
             content=_async_stream_chunks(stream_chunks)
         )
 
@@ -1271,7 +1275,7 @@ class TestCheckToolCallExpectations:
     ],
 )
 async def test_resolve_responses_terminal_error(
-    httpx2_mock: respx.Router, event_type, error, include_delta, expect_error
+    respx_mock: httpx2_respx.Router, event_type, error, include_delta, expect_error
 ):
     """Propagate explicit Responses failures even after receiving partial text.
 
@@ -1290,7 +1294,7 @@ async def test_resolve_responses_terminal_error(
             },
         }
     )
-    httpx2_mock.route(url="http://test/v1/responses").respond(
+    respx_mock.route(url="http://test/v1/responses").respond(
         headers={"Content-Type": "text/event-stream"},
         content=_async_stream_chunks(
             [("data: " + json.dumps(event) + "\n\n").encode() for event in events]
@@ -1371,7 +1375,7 @@ class _CountingChunks:
     ("http_version", "expected_read"), [("HTTP/1.1", 3), ("HTTP/2", 2)]
 )
 async def test_stream_read_to_end_only_over_http11(
-    httpx2_mock: respx.Router, http_version: str, expected_read: int
+    respx_mock: httpx2_respx.Router, http_version: str, expected_read: int
 ):
     """Read past the final event over HTTP/1.1 and stop at it over HTTP/2.
 
@@ -1384,7 +1388,7 @@ async def test_stream_read_to_end_only_over_http11(
             b": end\n\n",
         ]
     )
-    httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+    respx_mock.route(url="http://test/v1/chat/completions").respond(
         http_version=http_version, content=_async_stream_chunks(chunks)
     )
     backend = _make_backend(target="http://test", model="test-model", stream=True)
@@ -1404,11 +1408,11 @@ async def test_stream_read_to_end_only_over_http11(
 @async_timeout(10.0)
 @pytest.mark.parametrize("stream", [True, False])
 async def test_resolve_error_status_keeps_response_body(
-    httpx2_mock: respx.Router, stream: bool
+    respx_mock: httpx2_respx.Router, stream: bool
 ):
     """Keep the server's error body in the raised error, streaming or not."""
     message = "This model's maximum context length is 4096 tokens."
-    httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+    respx_mock.route(url="http://test/v1/chat/completions").respond(
         status_code=400,
         json={"error": {"message": message, "type": "BadRequestError"}},
     )
@@ -1430,9 +1434,11 @@ async def test_resolve_error_status_keeps_response_body(
 @pytest.mark.regression
 @pytest.mark.asyncio
 @async_timeout(10.0)
-async def test_resolve_error_status_truncates_long_body(httpx2_mock: respx.Router):
+async def test_resolve_error_status_truncates_long_body(
+    respx_mock: httpx2_respx.Router,
+):
     """Cap the error body kept in the raised error."""
-    httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+    respx_mock.route(url="http://test/v1/chat/completions").respond(
         status_code=502, text="x" * 5000
     )
     backend = _make_backend(target="http://test", model="test-model", stream=False)
@@ -1453,14 +1459,14 @@ async def test_resolve_error_status_truncates_long_body(httpx2_mock: respx.Route
 @pytest.mark.asyncio
 @async_timeout(10.0)
 async def test_validate_and_models_error_status_keep_response_body(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ):
     """Keep the server's error body for the health check and the models list."""
     message = "Invalid API key provided."
-    httpx2_mock.route(url="http://test/health").respond(
+    respx_mock.route(url="http://test/health").respond(
         status_code=401, json={"error": {"message": message}}
     )
-    httpx2_mock.route(url="http://test/v1/models").respond(
+    respx_mock.route(url="http://test/v1/models").respond(
         status_code=401, json={"error": {"message": message}}
     )
     backend = _make_backend(target="http://test", model="test-model")
@@ -1534,11 +1540,11 @@ async def test_raise_for_status_decodes_error_body(
 @pytest.mark.asyncio
 @async_timeout(10.0)
 async def test_validate_and_models_send_extras_headers_and_params(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ):
     """Send the configured extra headers and params on the health check and models."""
-    health = httpx2_mock.route(url__startswith="http://test/health").respond(200)
-    models = httpx2_mock.route(url__startswith="http://test/v1/models").respond(
+    health = respx_mock.route(url__startswith="http://test/health").respond(200)
+    models = respx_mock.route(url__startswith="http://test/v1/models").respond(
         json={"data": [{"id": "test-model"}]}
     )
     backend = _make_backend(
@@ -1561,15 +1567,15 @@ async def test_validate_and_models_send_extras_headers_and_params(
 
 
 @pytest.mark.asyncio
-async def test_raw_speech_http_records_audio_timing(httpx2_mock: respx.Router):
+async def test_raw_speech_http_records_audio_timing(respx_mock: httpx2_respx.Router):
     """Propagate response layout and audio timing over raw HTTP streaming.
 
-    :param httpx2_mock: Router serving the raw audio response.
+    :param respx_mock: Router serving the raw audio response.
     :return: None.
     ## WRITTEN BY AI ##
     """
     payload = b"\x00\x00" * 1600
-    httpx2_mock.route(url="http://test/v1/audio/speech").respond(
+    respx_mock.route(url="http://test/v1/audio/speech").respond(
         headers={
             "Content-Type": "audio/pcm",
             "X-Audio-Sample-Rate": "16000",
@@ -1645,11 +1651,11 @@ def test_audio_response_timings_use_endpoint_boundary(
 
 @pytest.mark.asyncio
 async def test_chat_audio_sse_records_audio_without_text_iterations(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ):
     """Record first and last audio events from chat SSE separately from tokens.
 
-    :param httpx2_mock: Router serving the chat audio SSE responses.
+    :param respx_mock: Router serving the chat audio SSE responses.
     :return: None.
     ## WRITTEN BY AI ##
     """
@@ -1669,7 +1675,7 @@ async def test_chat_audio_sse_records_audio_without_text_iterations(
             }
         ],
     }
-    httpx2_mock.route(url="http://test/v1/chat/completions").respond(
+    respx_mock.route(url="http://test/v1/chat/completions").respond(
         headers={"Content-Type": "text/event-stream"},
         content=_async_stream_chunks(
             [
@@ -1721,16 +1727,16 @@ async def test_chat_audio_sse_records_audio_without_text_iterations(
 
 @pytest.mark.asyncio
 async def test_raw_speech_uses_configured_pcm_layout_without_headers(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ):
     """Apply backend PCM layout hints when a server omits audio headers.
 
-    :param httpx2_mock: Router serving the raw PCM stream.
+    :param respx_mock: Router serving the raw PCM stream.
     :return: None.
     ## WRITTEN BY AI ##
     """
     payload = b"\x00" * 9600
-    httpx2_mock.route(url="http://test/v1/audio/speech").respond(
+    respx_mock.route(url="http://test/v1/audio/speech").respond(
         headers={"Content-Type": "audio/pcm"},
         content=_async_stream_chunks([payload]),
     )
@@ -1873,7 +1879,7 @@ class TestOpenAIHTTPBackendArgsApiKeyFile:
     @pytest.mark.asyncio
     @async_timeout(10.0)
     async def test_authorization_header_uses_file_key(
-        self, tmp_path, httpx2_mock: respx.Router
+        self, tmp_path, respx_mock: httpx2_respx.Router
     ):
         """Requests carry ``Authorization: Bearer`` with the file-provided key.
 
@@ -1881,7 +1887,7 @@ class TestOpenAIHTTPBackendArgsApiKeyFile:
         """
         key_file = tmp_path / "api_key"
         key_file.write_text(f"{self.SECRET}\n", encoding="utf-8")
-        route = httpx2_mock.route(url="http://test/health", method="GET").respond(
+        route = respx_mock.route(url="http://test/health", method="GET").respond(
             headers={}
         )
 
