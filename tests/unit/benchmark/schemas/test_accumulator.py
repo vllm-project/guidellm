@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from guidellm.benchmark.schemas.accumulator import GenerativeRequestsAccumulator
+from guidellm.benchmark.schemas.accumulator import (
+    GenerativeBenchmarkAccumulator,
+    GenerativeRequestsAccumulator,
+)
+from guidellm.benchmark.schemas.base import BenchmarkConfig
+from guidellm.benchmark.schemas.benchmark import GenerativeBenchmark
+from guidellm.scheduler import AsyncConstantStrategy, SchedulerState
 from guidellm.schemas import (
     GenerationRequest,
     GenerationResponse,
@@ -322,3 +328,91 @@ class TestGetWithinRange:
         in_range = acc.get_within_range(10.0, 20.0, closed=True)
 
         assert [stats.request_id for stats in in_range] == ["inside"]
+
+
+def _make_benchmark_accumulator() -> GenerativeBenchmarkAccumulator:
+    """Build a benchmark accumulator for a low constant rate with no warmup.
+
+    :return: Empty accumulator configured for a constant-rate strategy.
+    ## WRITTEN BY AI ##
+    """
+    return GenerativeBenchmarkAccumulator(
+        config=BenchmarkConfig(
+            run_id="zero-requests",
+            run_index=0,
+            strategy=AsyncConstantStrategy(rate=0.1),
+            constraints={},
+            profile={},
+            requests={},
+            backend={},
+            environment={},
+        )
+    )
+
+
+class TestGenerativeBenchmarkTimingsWithoutRequests:
+    """Timings when constraints stop a benchmark before any request is sent."""
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("start_requests_time", "end_processing_time", "expected_request_start"),
+        [
+            (None, None, None),
+            (None, 105.0, 100.0),
+            (101.0, 105.0, 101.0),
+        ],
+        ids=["still-waiting", "ended-unsent", "ended-after-requests"],
+    )
+    def test_request_start_falls_back_only_once_processing_ends(
+        self,
+        start_requests_time: float | None,
+        end_processing_time: float | None,
+        expected_request_start: float | None,
+    ):
+        """
+        Anchor timings at the scheduler start only when processing ended with no
+        request sent. Runs that sent requests, or are still waiting for their
+        first one, keep their existing timings.
+
+        ## WRITTEN BY AI ##
+        """
+        accumulator = _make_benchmark_accumulator()
+        state = SchedulerState(
+            node_id=0,
+            num_processes=1,
+            start_scheduling_time=100.0,
+            start_requests_time=start_requests_time,
+            end_processing_time=end_processing_time,
+        )
+        info = RequestInfo(request_id="unsent", status="cancelled")
+
+        accumulator.timings.update_estimate(info, state, accumulator.config)
+
+        assert accumulator.timings.request_start == expected_request_start
+        assert accumulator.timings.measure_start == expected_request_start
+
+    @pytest.mark.regression
+    def test_benchmark_without_sent_requests_compiles_empty_metrics(self):
+        """
+        A benchmark whose max_duration expires before its first scheduled request
+        compiles to zero requests over the scheduler window instead of raising.
+
+        ## WRITTEN BY AI ##
+        """
+        accumulator = _make_benchmark_accumulator()
+        state = SchedulerState(
+            node_id=0,
+            num_processes=1,
+            start_scheduling_time=100.0,
+            end_processing_time=105.0,
+        )
+        info = RequestInfo(request_id="unsent", status="cancelled")
+
+        accumulator.update_estimate(None, GenerationRequest(), info, state)
+        benchmark = GenerativeBenchmark.compile(accumulator, state)
+
+        assert benchmark.start_time == 100.0
+        assert benchmark.end_time == 105.0
+        assert benchmark.duration == 5.0
+        assert benchmark.metrics.request_totals.successful == 0
+        assert benchmark.metrics.request_totals.total == 0
