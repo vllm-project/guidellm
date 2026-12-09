@@ -22,6 +22,8 @@ from guidellm.schemas import GenerationRequest, RequestInfo, RequestTimings
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from tests.unit.testing_utils import wait_until
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.fixture(autouse=True)
 def _patch_pcm16_chunks(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -8,6 +8,8 @@ from PIL import Image
 
 from guidellm.utils.vision import encode_image, encode_video, image_dict_to_pil
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.mark.regression
 @pytest.mark.parametrize(

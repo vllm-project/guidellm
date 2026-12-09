@@ -41,6 +41,8 @@ from guidellm.schemas import (
 from guidellm.schemas.backends import OpenAIHTTPBackendArgs
 from tests.unit.testing_utils import async_timeout
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 async def _async_stream_chunks(chunks: Iterable[bytes]) -> AsyncIterator[bytes]:
     """Yield the chunks of a mocked streaming response one at a time."""

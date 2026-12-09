@@ -13,6 +13,8 @@ from guidellm.data.preprocessors.encoders import MediaEncoder
 from guidellm.schemas.data.preprocessors import MediaEncoderArgs
 from guidellm.utils import audio as _audio_mod
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.fixture
 def sample_audio_tensor():
