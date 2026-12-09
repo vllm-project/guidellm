@@ -5,28 +5,58 @@
 }:
 let
   python = perSystem.self.python;
+  buildTools = [
+    pkgs.git
+    pkgs.pkg-config
+  ];
+  runtimePrograms = [ pkgs.ffmpeg ];
+  runtimeLibraries =
+    runtimePrograms
+    ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+      pkgs.stdenv.cc.cc.lib
+      pkgs.zlib
+    ];
   workspace = inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../.; };
   pythonSet =
     (pkgs.callPackage inputs.pyproject-nix.build.packages {
       inherit python;
     }).overrideScope
-      (pkgs.lib.composeManyExtensions [
-        inputs.pyproject-build-systems.overlays.wheel
-        # The workspace's locked build backends take precedence over the defaults.
-        (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-        (_final: prev: {
-          guidellm = prev.guidellm.overrideAttrs (old: {
-            # setup.py probes Git and uses its existing fallback without a .git directory.
-            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.gitMinimal ];
-            meta = (old.meta or { }) // { mainProgram = "guidellm"; };
-          });
-        })
-      ]);
+      (
+        pkgs.lib.composeManyExtensions [
+          inputs.pyproject-build-systems.overlays.wheel
+          # The workspace's locked build backends take precedence over the defaults.
+          (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+          (_final: prev: {
+            guidellm = prev.guidellm.overrideAttrs (old: {
+              # setup.py probes Git and uses its existing fallback without a .git directory.
+              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools;
+              meta = (old.meta or { }) // {
+                mainProgram = "guidellm";
+              };
+            });
+          })
+        ]
+      );
   util = pkgs.callPackages inputs.pyproject-nix.build.util {
     python3 = python;
   };
 in
-util.mkApplication {
+(util.mkApplication {
   venv = pythonSet.mkVirtualEnv "guidellm-env" workspace.deps.default;
   package = pythonSet.guidellm;
-}
+}).overrideAttrs
+  (old: {
+    # mkApplication does not inherit the Python package's build inputs.
+    nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools ++ [ pkgs.makeWrapper ];
+    buildInputs = (old.buildInputs or [ ]) ++ runtimeLibraries;
+    # Preserve library outputs for the uv-managed development environment.
+    passthru = (old.passthru or { }) // {
+      inherit runtimeLibraries;
+    };
+
+    # Make runtime programs available without relying on the caller's PATH.
+    postFixup = (old.postFixup or "") + ''
+      wrapProgram "$out/bin/guidellm" \
+        --prefix PATH : "${pkgs.lib.makeBinPath runtimePrograms}"
+    '';
+  })
