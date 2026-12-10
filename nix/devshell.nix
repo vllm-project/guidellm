@@ -12,7 +12,7 @@ pkgs.mkShell {
 
   env = {
     # Uncomment these lines to use the nix provided Python interpreter in UV.
-    # UV_PYTHON = perSystem.self.python.interpreter;
+    # UV_PYTHON = pkgs.python313.interpreter;
     # UV_PYTHON_DOWNLOADS = "never";
     # tox-uv otherwise prefers the UV wheel bundled with its Python package.
     TOX_UV_PATH = "${pkgs.uv}/bin/uv";
