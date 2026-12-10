@@ -29,6 +29,7 @@ from guidellm.schemas.benchmark import (
     merge_scenario_files,
 )
 from guidellm.schemas.benchmark.warnings import (
+    WarningCheckComparison,
     WarningCheckGroup,
     default_warning_rules,
 )
@@ -1011,6 +1012,7 @@ class TestMetricsArgsValidation:
         serialized = args.metrics.model_dump(mode="json")
         rule = serialized["warnings"][0]
         assert "checks" not in rule
+        assert "operator" not in rule
         assert rule["metric"]["name"] == "generation_delay"
         assert rule["threshold"] == pytest.approx(0.1)
 
@@ -1029,6 +1031,54 @@ class TestMetricsArgsValidation:
         assert reloaded.metrics.warnings[0].checks is None
         assert reloaded.metrics.warnings[0].metric is not None
         assert reloaded.metrics.warnings[0].effective_checks() is not None
+
+    def test_metrics_warnings_operator_round_trip(self):
+        """
+        A shorthand operator and negative threshold survive serialization.
+
+        ## WRITTEN BY AI ##
+        """
+        args = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": {
+                    "kind": "generative",
+                    "warnings": [
+                        {
+                            "code": "low",
+                            "metric": {"name": "generation_delay"},
+                            "operator": "lt",
+                            "threshold": -0.5,
+                        }
+                    ],
+                },
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        serialized = args.metrics.model_dump(mode="json")
+        rule = serialized["warnings"][0]
+        assert rule["operator"] == "lt"
+        assert rule["threshold"] == pytest.approx(-0.5)
+
+        reloaded = BenchmarkArgs.model_validate(
+            {
+                "backend": {
+                    "kind": "openai_http",
+                    "target": "http://localhost:8000",
+                },
+                "metrics": serialized,
+                **_PIPELINE_DEFAULTS,
+            }
+        )
+
+        effective = reloaded.metrics.warnings[0].effective_checks()
+        assert effective is not None
+        assert effective.operator == "lt"
+        assert effective.threshold == pytest.approx(-0.5)
 
     def test_metrics_warnings_checks_round_trip(self):
         """
@@ -1055,6 +1105,7 @@ class TestMetricsArgsValidation:
                                             "name": "root_dispatch_delay",
                                             "statistic": "mean",
                                         },
+                                        "operator": "ge",
                                         "threshold": 0.25,
                                     },
                                     {
@@ -1074,7 +1125,11 @@ class TestMetricsArgsValidation:
         )
 
         assert isinstance(args.metrics, GenerativeMetricsArgs)
-        assert isinstance(args.metrics.warnings[0].checks, WarningCheckGroup)
+        checks = args.metrics.warnings[0].checks
+        assert isinstance(checks, WarningCheckGroup)
+        first = checks.checks[0]
+        assert isinstance(first, WarningCheckComparison)
+        assert first.operator == "ge"
 
         serialized = args.metrics.model_dump(mode="json")
         reloaded = BenchmarkArgs.model_validate(
@@ -1110,6 +1165,30 @@ class TestMetricsArgsValidation:
                                 "code": "mixed",
                                 "metric": {"name": "generation_delay"},
                                 "threshold": 0.1,
+                                "checks": {
+                                    "metric": {"name": "generation_delay"},
+                                    "threshold": 0.1,
+                                },
+                            }
+                        ],
+                    },
+                    **_PIPELINE_DEFAULTS,
+                }
+            )
+
+        with pytest.raises(ValidationError):
+            BenchmarkArgs.model_validate(
+                {
+                    "backend": {
+                        "kind": "openai_http",
+                        "target": "http://localhost:8000",
+                    },
+                    "metrics": {
+                        "kind": "generative",
+                        "warnings": [
+                            {
+                                "code": "mixed_operator",
+                                "operator": "lt",
                                 "checks": {
                                     "metric": {"name": "generation_delay"},
                                     "threshold": 0.1,

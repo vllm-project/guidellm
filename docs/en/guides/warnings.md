@@ -36,17 +36,20 @@ See `default_warning_rules()` in `src/guidellm/schemas/benchmark/warnings.py` fo
 Each entry in `metrics.warnings` has:
 
 - `code`: free-form tag stored on the warning. Any string is accepted. Short snake_case tags are the convention, and the tag does not have to match the metric name. Intended for easy identification in the machine readable output.
-- `checks`: optional tree of comparisons. A leaf has `metric`, optional `relative_to`, and `threshold`. A group has `match` (`all` or `any`, default `all`) and nested `checks`. When `checks` is omitted, set top-level `metric`, optional `relative_to`, and `threshold` for one comparison. A rule warns once; the message lists every comparison that passed, and the reported `observed`, `threshold`, `unit`, and `sample_count` come from the first one.
+- `checks`: optional tree of comparisons. A leaf has `metric`, optional `relative_to`, `operator`, and `threshold`. A group has `match` (`all` or `any`, default `all`) and nested `checks`. When `checks` is omitted, set top-level `metric`, optional `relative_to`, `operator`, and `threshold` for one comparison. A rule warns once; the message lists every comparison that passed, and the reported `observed`, `threshold`, `unit`, and `sample_count` come from the first one.
 - `metric.name`: dotted path into the compiled scheduler metrics or generative metrics (top-level shorthand when `checks` is omitted).
 - `metric.statistic`: `mean`, `max`, `p95`, or `sum`. The default is `mean`.
 - `relative_to`: optional second metric. When set, the observed value is `metric / relative_to` and `threshold` is a fraction. When omitted, the observed value is the metric itself and `threshold` is in that metric's units.
-- `threshold`: warn when the observed value is greater than this.
+- `operator`: how the observed value is compared with `threshold`: `gt` (default), `ge`, `lt`, `le`, `eq`, or `ne`. For example, `operator: lt` warns when the metric falls below the threshold. Comparisons use the resolved number, so a boolean metric is `1.0` or `0.0` and `eq`/`ne` use exact float equality; prefer `ge`/`le` for ratios and means. Rule messages name the operator when it is not `gt`. Thresholds may be negative.
+- `threshold`: the number the observed value is compared against. The comparison passes when `operator` holds between them.
 - `metric.scale` / `relative_to.scale`: multiply the statistic before comparing. The default is `1`. Use `0.001` when a millisecond metric is compared with a seconds metric.
 - `enabled`: set to `false` to keep the rule in the file without reporting it.
 - `note`: extra context printed under the measured sentence. Use it for what to change, or for a link.
-- `when`: optional path and value. The rule runs only when that path matches. Use `equals` or `not_equals`, not both. The comparison uses the value itself, so it can match text such as a strategy type.
+- `when`: optional path, `operator` (`eq` default, or `ne`), and `value`. The rule runs only when that path matches. The comparison uses the raw value, so `True` is not equal to `1` and text such as a strategy type is supported. Use `when` for non-numeric metrics; comparisons are numeric.
 
-A boolean metric compares as true or false. `True` is greater than a threshold of `0`, and `False` is not. The warning unit is `boolean`. A path that ends on a count, such as `request_totals.errored`, is used as that number: the statistic does not apply, the count prints as a whole number, and the warning unit is `count`.
+The earlier `when.equals` and `when.not_equals` fields are removed. Configs, and saved reports that embed the warning config, must use `operator` and `value` instead.
+
+A boolean metric compares as true or false. In a comparison it is `1.0` or `0.0`, so `operator: eq` with `threshold: 1` matches true. In `when`, the value stays a boolean and `True` does not match `1`. A path that ends on a count, such as `request_totals.errored`, is used as that number: the statistic does not apply, the count prints as a whole number, and the warning unit is `count`.
 
 A status breakdown is not one distribution. `time_to_first_token_ms` has a separate summary for `successful`, `incomplete`, `errored`, and `total`. The path segment `.total` selects the summary that includes every status. `statistic: mean` then selects the mean of that summary. The two are independent, so the mean of time to first token is `time_to_first_token_ms.total` with `statistic: mean`. `request_latency.total` has the same shape. `generation_delay` is already one distribution, so its path has no status segment.
 
@@ -73,10 +76,11 @@ A trace run can warn when the dataset was not fully loaded, and stay quiet for e
 - code: dataset_incomplete
   metric:
     name: dataset_incomplete
-  threshold: 0
+  operator: eq
+  threshold: 1
   when:
     name: strategy_type
-    equals: trace
+    value: trace
   note: The trace dataset was not fully loaded.
 ```
 
@@ -105,7 +109,7 @@ A rule can combine comparisons. This one warns when dataset generation is slow a
             threshold: 0.75
   when:
     name: strategy_type
-    equals: trace
+    value: trace
   note: Late first turns coincide with slow dataset generation.
 ```
 

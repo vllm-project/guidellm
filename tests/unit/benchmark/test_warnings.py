@@ -425,15 +425,21 @@ def test_default_warning_rule_order_and_structure():
     by_code = {rule.code: rule for rule in rules}
     generation_delay_ttft = by_code["generation_delay_ttft"]
     assert generation_delay_ttft.when is not None
-    assert generation_delay_ttft.when.not_equals == "trace"
+    assert generation_delay_ttft.when.operator == "ne"
+    assert generation_delay_ttft.when.value == "trace"
     attribution = by_code["trace_generation_delay_root_late"]
     assert isinstance(attribution.checks, WarningCheckGroup)
     assert attribution.checks.match == "all"
+    assert isinstance(attribution.checks.checks[0], WarningCheckComparison)
+    assert attribution.checks.checks[0].operator == "gt"
     root_late = by_code["root_late"]
     assert isinstance(root_late.checks, WarningCheckGroup)
     assert root_late.checks.match == "any"
     assert by_code["worker_loop_lag_ttft"].threshold == pytest.approx(0.1)
     assert by_code["error_rate"].threshold == pytest.approx(0.05)
+    dataset_incomplete = by_code["dataset_incomplete"]
+    assert dataset_incomplete.operator == "eq"
+    assert dataset_incomplete.threshold == pytest.approx(1)
     assert "root_late_p95" not in by_code
     assert "root_late_mean" not in by_code
 
@@ -546,9 +552,9 @@ def test_generation_delay_ttft_default_runs_on_concurrent():
 
 
 @pytest.mark.sanity
-def test_when_not_equals_skips_matching_strategy():
+def test_when_ne_skips_matching_strategy():
     """
-    A when.not_equals condition runs the rule on every other strategy type.
+    A when.operator ne condition runs the rule on every other strategy type.
 
     ## WRITTEN BY AI ##
     """
@@ -915,6 +921,190 @@ def test_count_leaf_with_zero_count_is_skipped():
 
 
 @pytest.mark.sanity
+@pytest.mark.parametrize(
+    ("operator", "warns"),
+    [
+        ("gt", False),
+        ("ge", True),
+        ("lt", False),
+        ("le", True),
+        ("eq", True),
+        ("ne", False),
+    ],
+)
+def test_comparison_operators_at_the_threshold(operator, warns):
+    """
+    Each operator decides a tie at the threshold as its name implies.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="at_threshold",
+        metric=MetricRef(name="generation_delay", statistic="mean"),
+        operator=operator,
+        threshold=0.5,
+    )
+    warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.5], [])
+
+    assert bool(warnings) is warns
+    if warns:
+        assert warnings[0].observed == pytest.approx(0.5)
+
+
+@pytest.mark.sanity
+def test_lt_comparison_reports_the_operator():
+    """
+    A non-default operator is named in the message and threshold phrase.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="low_generation_delay",
+        metric=MetricRef(name="generation_delay", statistic="mean"),
+        operator="lt",
+        threshold=1.0,
+    )
+    warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.5], [])
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.unit == "seconds"
+    assert warning.observed == pytest.approx(0.5)
+    assert "operator lt" in warning.message
+    assert "threshold 1.000s" in warning.message
+
+    quiet = _analyze([rule], ConcurrentStrategy(streams=1), [1.5], [])
+    assert quiet == []
+
+
+@pytest.mark.sanity
+def test_ratio_lt_comparison_reports_the_operator():
+    """
+    A ratio rule with a non-default operator names it in the message.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="low_ratio",
+        metric=MetricRef(name="generation_delay", statistic="mean"),
+        relative_to=MetricRef(name="request_latency.total", statistic="mean"),
+        operator="lt",
+        threshold=0.5,
+    )
+    warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.04], [0.10])
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.unit == "ratio"
+    assert warning.observed == pytest.approx(0.4)
+    assert "operator lt" in warning.message
+    assert "threshold 50%" in warning.message
+
+
+@pytest.mark.sanity
+def test_eq_zero_on_a_count_fires():
+    """
+    A zero count is a value for eq, not missing data.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="no_errors",
+        metric=MetricRef(name="request_totals.errored"),
+        operator="eq",
+        threshold=0,
+    )
+    warnings = _analyze(
+        [rule],
+        ConcurrentStrategy(streams=1),
+        [],
+        [],
+        request_totals=_totals(errored=0, total=10),
+    )
+
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.unit == "count"
+    assert warning.observed == pytest.approx(0.0)
+    assert warning.message == "request totals.errored was 0 (operator eq, threshold 0)."
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize("operator", ["ne", "lt"])
+def test_unknown_metric_never_passes_an_inequality(operator):
+    """
+    An unresolved path reports unknown_metric even for ne or lt.
+
+    ## WRITTEN BY AI ##
+    """
+    rule = WarningRuleArgs(
+        code="bad_path",
+        metric=MetricRef(name="generation_dealy", statistic="mean"),
+        operator=operator,
+        threshold=1,
+    )
+    warnings = _analyze([rule], ConcurrentStrategy(streams=1), [], [])
+
+    assert [warning.code for warning in warnings] == ["unknown_metric"]
+
+
+@pytest.mark.sanity
+def test_boolean_comparisons_and_conditions_use_different_equality():
+    """
+    A comparison compares 1.0; a when value keeps strict boolean equality.
+
+    ## WRITTEN BY AI ##
+    """
+    comparison = WarningRuleArgs(
+        code="incomplete_comparison",
+        metric=MetricRef(name="dataset_incomplete"),
+        operator="eq",
+        threshold=1,
+    )
+    compared = _analyze(
+        [comparison],
+        TraceReplayStrategy(),
+        [],
+        [],
+        dataset_incomplete=True,
+    )
+    assert len(compared) == 1
+    assert compared[0].unit == "boolean"
+    assert "was true" in compared[0].message
+
+    numeric_when = WarningRuleArgs(
+        code="incomplete_when",
+        metric=MetricRef(name="dataset_incomplete"),
+        threshold=0,
+        when=WarningCondition(name="dataset_incomplete", value=1),
+    )
+    strict = _analyze(
+        [numeric_when],
+        TraceReplayStrategy(),
+        [],
+        [],
+        dataset_incomplete=True,
+    )
+    assert strict == []
+
+    boolean_when = WarningRuleArgs(
+        code="incomplete_when",
+        metric=MetricRef(name="dataset_incomplete"),
+        threshold=0,
+        when=WarningCondition(name="dataset_incomplete", value=True),
+    )
+    matched = _analyze(
+        [boolean_when],
+        TraceReplayStrategy(),
+        [],
+        [],
+        dataset_incomplete=True,
+    )
+    assert len(matched) == 1
+    assert matched[0].unit == "boolean"
+
+
+@pytest.mark.sanity
 def test_unknown_metric_in_all_group_does_not_fire_rule():
     """
     One unknown branch fails an all group and is reported on its own.
@@ -975,8 +1165,9 @@ def _dataset_incomplete_rule() -> WarningRuleArgs:
     return WarningRuleArgs(
         code="dataset_incomplete",
         metric=MetricRef(name="dataset_incomplete"),
-        threshold=0,
-        when=WarningCondition(name="strategy_type", equals="trace"),
+        operator="eq",
+        threshold=1,
+        when=WarningCondition(name="strategy_type", value="trace"),
         note="The trace dataset was not fully loaded.",
     )
 

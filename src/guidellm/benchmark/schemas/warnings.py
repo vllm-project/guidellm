@@ -26,7 +26,7 @@ class BenchmarkWarning(StandardBaseModel):
         description="Observed value compared with the threshold",
     )
     threshold: float = Field(
-        description="Configured value above which this warning fires",
+        description="Configured value the observed value was compared against",
     )
     unit: WarningUnit = Field(
         description=(

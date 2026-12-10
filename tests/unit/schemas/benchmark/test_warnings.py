@@ -15,36 +15,48 @@ from guidellm.schemas.benchmark.warnings import (
 )
 
 
-def _comparison(name: str = "generation_delay", threshold: float = 0.1) -> dict:
+def _comparison(
+    name: str = "generation_delay",
+    threshold: float = 0.1,
+    operator: str | None = None,
+) -> dict:
     """
     :param name: Dotted metric path
-    :param threshold: Threshold above which the comparison passes
+    :param threshold: Threshold the comparison tests against
+    :param operator: Optional comparison operator
     :return: A comparison in the shape a YAML or JSON config provides
 
     ## WRITTEN BY AI ##
     """
-    return {"metric": {"name": name}, "threshold": threshold}
+    comparison = {"metric": {"name": name}, "threshold": threshold}
+    if operator is not None:
+        comparison["operator"] = operator
+    return comparison
 
 
 @pytest.mark.sanity
-def test_warning_condition_requires_exactly_one_comparison():
+def test_warning_condition_uses_an_operator_and_value():
     """
-    A condition sets equals or not_equals, and only one of them.
+    A condition defaults to eq and accepts ne with any scalar value.
 
     ## WRITTEN BY AI ##
     """
-    WarningCondition(name="strategy_type", equals="trace")
-    WarningCondition(name="strategy_type", not_equals="trace")
-    WarningCondition(name="flag", not_equals=False)
+    matching = WarningCondition(name="strategy_type", value="trace")
+    differing = WarningCondition(name="strategy_type", operator="ne", value="trace")
+    boolean = WarningCondition(name="flag", operator="ne", value=False)
+
+    assert matching.operator == "eq"
+    assert matching.value == "trace"
+    assert differing.operator == "ne"
+    assert differing.value == "trace"
+    assert boolean.value is False
 
     with pytest.raises(ValidationError):
         WarningCondition(name="strategy_type")
     with pytest.raises(ValidationError):
-        WarningCondition(
-            name="strategy_type",
-            equals="trace",
-            not_equals="concurrent",
-        )
+        WarningCondition(name="strategy_type", operator="gt", value="trace")
+    with pytest.raises(ValidationError):
+        WarningCondition.model_validate({"name": "strategy_type", "equals": "trace"})
 
 
 @pytest.mark.sanity
@@ -57,6 +69,13 @@ def test_rule_requires_checks_or_shorthand():
     shorthand = WarningRuleArgs(code="code", **_comparison())
     assert shorthand.checks is None
     assert shorthand.metric is not None
+
+    with_operator = WarningRuleArgs(
+        code="code",
+        operator="lt",
+        **_comparison(threshold=-1),
+    )
+    assert with_operator.effective_checks().operator == "lt"
 
     with_checks = WarningRuleArgs(
         code="code",
@@ -82,6 +101,15 @@ def test_rule_requires_checks_or_shorthand():
                 threshold=0.1,
             ),
         )
+    with pytest.raises(ValidationError):
+        WarningRuleArgs(
+            code="code",
+            operator="lt",
+            checks=WarningCheckComparison(
+                metric=MetricRef(name="generation_delay"),
+                threshold=0.1,
+            ),
+        )
 
 
 @pytest.mark.sanity
@@ -95,6 +123,7 @@ def test_shorthand_is_not_mutated_and_serializes_stably():
         code="code",
         metric=MetricRef(name="generation_delay"),
         relative_to=MetricRef(name="request_latency.total"),
+        operator="le",
         threshold=0.1,
     )
     dumped = rule.model_dump()
@@ -102,10 +131,12 @@ def test_shorthand_is_not_mutated_and_serializes_stably():
     assert "checks" not in dumped
     assert dumped["metric"]["name"] == "generation_delay"
     assert dumped["relative_to"]["name"] == "request_latency.total"
+    assert dumped["operator"] == "le"
     assert dumped["threshold"] == pytest.approx(0.1)
 
     revalidated = WarningRuleArgs.model_validate(dumped)
     assert revalidated.checks is None
+    assert revalidated.operator == "le"
     assert revalidated.metric == rule.metric
     assert revalidated.relative_to == rule.relative_to
 
@@ -113,6 +144,7 @@ def test_shorthand_is_not_mutated_and_serializes_stably():
     assert isinstance(effective, WarningCheckComparison)
     assert effective.metric == rule.metric
     assert effective.relative_to == rule.relative_to
+    assert effective.operator == "le"
     assert revalidated.checks is None
     assert revalidated.metric == rule.metric
 
@@ -130,7 +162,7 @@ def test_checks_tree_parses_and_round_trips():
             "checks": {
                 "match": "all",
                 "checks": [
-                    _comparison(),
+                    _comparison(operator="ge"),
                     {
                         "match": "any",
                         "checks": [
@@ -148,6 +180,7 @@ def test_checks_tree_parses_and_round_trips():
     assert outer.match == "all"
     assert len(outer.checks) == 2
     assert isinstance(outer.checks[0], WarningCheckComparison)
+    assert outer.checks[0].operator == "ge"
     assert isinstance(outer.checks[1], WarningCheckGroup)
 
     dumped = rule.model_dump(mode="json")
@@ -187,23 +220,55 @@ def test_check_models_reject_extra_keys():
 
 
 @pytest.mark.sanity
-def test_thresholds_must_be_non_negative():
+def test_comparison_operator_defaults_and_validates():
     """
-    Comparison and shorthand thresholds reject negative values.
+    A comparison defaults to gt and accepts every named operator.
 
     ## WRITTEN BY AI ##
     """
+    default = WarningCheckComparison(
+        metric=MetricRef(name="generation_delay"),
+        threshold=1,
+    )
+    assert default.operator == "gt"
+
+    for operator in ["eq", "ne", "gt", "ge", "lt", "le"]:
+        comparison = WarningCheckComparison(
+            metric=MetricRef(name="generation_delay"),
+            operator=operator,
+            threshold=1,
+        )
+        assert comparison.operator == operator
+
     with pytest.raises(ValidationError):
         WarningCheckComparison(
             metric=MetricRef(name="generation_delay"),
-            threshold=-1,
+            operator="bogus",
+            threshold=1,
         )
-    with pytest.raises(ValidationError):
-        WarningRuleArgs(
-            code="code",
-            metric=MetricRef(name="generation_delay"),
-            threshold=-1,
-        )
+
+
+@pytest.mark.sanity
+def test_thresholds_accept_negative_values():
+    """
+    Comparison and shorthand thresholds allow negatives for lt and le rules.
+
+    ## WRITTEN BY AI ##
+    """
+    comparison = WarningCheckComparison(
+        metric=MetricRef(name="generation_delay"),
+        operator="lt",
+        threshold=-1,
+    )
+    rule = WarningRuleArgs(
+        code="code",
+        metric=MetricRef(name="generation_delay"),
+        operator="lt",
+        threshold=-1,
+    )
+
+    assert comparison.threshold == -1
+    assert rule.threshold == -1
 
 
 @pytest.mark.smoke

@@ -14,11 +14,13 @@ __all__ = [
     "WarningCheckGroup",
     "WarningCheckNode",
     "WarningCondition",
+    "WarningOperator",
     "WarningRuleArgs",
 ]
 
 WarningStatistic = Literal["mean", "max", "p95", "sum"]
 WarningCheckMatch = Literal["all", "any"]
+WarningOperator = Literal["eq", "ne", "gt", "ge", "lt", "le"]
 
 
 class MetricRef(StandardBaseModel):
@@ -59,26 +61,20 @@ class WarningCondition(StandardBaseModel):
 
     The path is the same dotted path as a metric reference. The comparison is
     the value itself, not a distribution statistic, so it can match text such
-    as a strategy type. Set ``equals`` or ``not_equals``, not both.
+    as a strategy type. ``operator`` is ``eq`` (the default) or ``ne``.
     """
 
-    name: str = Field(description="Dotted path compared to the configured value")
-    equals: str | float | int | bool | None = Field(
-        default=None,
-        description="Value the path must equal for the rule to run",
-    )
-    not_equals: str | float | int | bool | None = Field(
-        default=None,
-        description="Value the path must not equal for the rule to run",
-    )
+    model_config = standard_model_config(extra="forbid")
 
-    @model_validator(mode="after")
-    def _exactly_one_comparison(self) -> WarningCondition:
-        has_equals = self.equals is not None
-        has_not_equals = self.not_equals is not None
-        if has_equals == has_not_equals:
-            raise ValueError("Set exactly one of equals or not_equals")
-        return self
+    name: str = Field(description="Dotted path compared to the configured value")
+    operator: Literal["eq", "ne"] = Field(
+        default="eq",
+        exclude_if=lambda value: value == "eq",
+        description="Whether the path must equal or not equal the value",
+    )
+    value: str | float | int | bool = Field(
+        description="Value the path is compared with for the rule to run",
+    )
 
 
 class WarningCheckComparison(StandardBaseModel):
@@ -94,11 +90,20 @@ class WarningCheckComparison(StandardBaseModel):
             "metric alone"
         ),
     )
-    threshold: float = Field(
-        ge=0,
+    operator: WarningOperator = Field(
+        default="gt",
+        exclude_if=lambda value: value == "gt",
         description=(
-            "Comparison passes when the observed value is greater than this. A "
-            "ratio when relative_to is set, otherwise the metric's own units."
+            "How the observed value is compared with the threshold: eq, ne, "
+            "gt, ge, lt, or le. Compares the resolved number, so a boolean "
+            "metric is 1.0 or 0.0."
+        ),
+    )
+    threshold: float = Field(
+        description=(
+            "Comparison passes when the operator holds between the observed "
+            "value and this number. A ratio when relative_to is set, otherwise "
+            "the metric's own units."
         ),
     )
 
@@ -125,14 +130,14 @@ WarningCheckGroup.model_rebuild()
 class WarningRuleArgs(StandardBaseModel):
     """Post-benchmark warning defined by a tree of metric comparisons.
 
-    Set ``checks`` to a comparison or a group. Alternatively set ``metric`` and
-    ``threshold`` (and optional ``relative_to``) at the top level for a single
-    comparison.
+    Set ``checks`` to a comparison or a group. Alternatively set ``metric``,
+    ``operator`` (default ``gt``), and ``threshold`` (and optional
+    ``relative_to``) at the top level for a single comparison.
     """
 
     enabled: bool = Field(
         default=True,
-        description="Whether this rule is reported when its threshold is exceeded",
+        description="Whether this rule is reported when its comparison passes",
     )
     code: str = Field(
         description=(
@@ -149,9 +154,13 @@ class WarningRuleArgs(StandardBaseModel):
         default=None,
         description="Top-level baseline when ``checks`` is omitted",
     )
+    operator: WarningOperator | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None or value == "gt",
+        description="Top-level comparison operator when ``checks`` is omitted",
+    )
     threshold: float | None = Field(
         default=None,
-        ge=0,
         description="Top-level threshold when ``checks`` is omitted",
     )
     checks: WarningCheckNode | None = Field(
@@ -177,11 +186,13 @@ class WarningRuleArgs(StandardBaseModel):
     def _validate_checks_or_shorthand(self) -> WarningRuleArgs:
         has_shorthand = any(
             value is not None
-            for value in (self.metric, self.relative_to, self.threshold)
+            for value in (self.metric, self.relative_to, self.operator, self.threshold)
         )
         if self.checks is not None:
             if has_shorthand:
-                raise ValueError("Set checks or top-level metric/threshold, not both")
+                raise ValueError(
+                    "Set checks or top-level metric/operator/threshold, not both"
+                )
             return self
         if self.metric is None or self.threshold is None:
             raise ValueError("metric and threshold are required when checks is omitted")
@@ -202,6 +213,7 @@ class WarningRuleArgs(StandardBaseModel):
         return WarningCheckComparison(
             metric=self.metric,
             relative_to=self.relative_to,
+            operator=self.operator or "gt",
             threshold=self.threshold,
         )
 
@@ -224,7 +236,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 scale=0.001,
             ),
             threshold=0.01,
-            when=WarningCondition(name="strategy_type", not_equals="trace"),
+            when=WarningCondition(name="strategy_type", operator="ne", value="trace"),
             note=(
                 "This means that the benchmark was likely bottlenecked by the "
                 "data generation. See the troubleshooting guide for more information."
@@ -232,7 +244,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
         ),
         WarningRuleArgs(
             code="trace_generation_delay_root_late",
-            when=WarningCondition(name="strategy_type", equals="trace"),
+            when=WarningCondition(name="strategy_type", value="trace"),
             checks=WarningCheckGroup(
                 match="all",
                 checks=[
@@ -307,8 +319,9 @@ def default_warning_rules() -> list[WarningRuleArgs]:
         WarningRuleArgs(
             code="dataset_incomplete",
             metric=MetricRef(name="dataset_incomplete"),
-            threshold=0,
-            when=WarningCondition(name="strategy_type", equals="trace"),
+            operator="eq",
+            threshold=1,
+            when=WarningCondition(name="strategy_type", value="trace"),
             note=(
                 "The trace dataset was not fully loaded. This could result in "
                 "late arrivals of trace conversations if you didn't limit the "
