@@ -1,7 +1,7 @@
 {
   inputs,
   pkgs,
-  python ? import ./packages/python.nix { inherit pkgs; },
+  python ? pkgs.python313,
   workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../.; },
 }:
 let
