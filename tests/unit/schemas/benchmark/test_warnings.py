@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.schemas.benchmark.warnings import (
     MetricRef,
     WarningCheckComparison,
@@ -17,18 +18,18 @@ from guidellm.schemas.benchmark.warnings import (
 
 def _comparison(
     name: str = "generation_delay",
-    threshold: float = 0.1,
+    target: float = 0.1,
     operator: str | None = None,
 ) -> dict:
     """
     :param name: Dotted metric path
-    :param threshold: Threshold the comparison tests against
+    :param target: Target the comparison tests against
     :param operator: Optional comparison operator
     :return: A comparison in the shape a YAML or JSON config provides
 
     ## WRITTEN BY AI ##
     """
-    comparison = {"metric": {"name": name}, "threshold": threshold}
+    comparison = {"metric": {"name": name}, "target": target}
     if operator is not None:
         comparison["operator"] = operator
     return comparison
@@ -60,9 +61,41 @@ def test_warning_condition_uses_an_operator_and_value():
 
 
 @pytest.mark.sanity
+def test_legacy_threshold_key_is_rejected():
+    """
+    The renamed comparison value no longer accepts the old threshold key.
+
+    ## WRITTEN BY AI ##
+    """
+    with pytest.raises(ValidationError):
+        WarningRuleArgs.model_validate(
+            {
+                "code": "legacy",
+                "metric": {"name": "generation_delay"},
+                "threshold": 0.1,
+            }
+        )
+    with pytest.raises(ValidationError):
+        WarningCheckComparison.model_validate(
+            {"metric": {"name": "generation_delay"}, "threshold": 0.1}
+        )
+    with pytest.raises(ValidationError):
+        BenchmarkWarning.model_validate(
+            {
+                "code": "legacy",
+                "message": "legacy",
+                "observed": 0.1,
+                "threshold": 0.1,
+                "unit": "seconds",
+                "sample_count": 1,
+            }
+        )
+
+
+@pytest.mark.sanity
 def test_rule_requires_checks_or_shorthand():
     """
-    A rule sets either a check tree or the top-level metric and threshold.
+    A rule sets either a check tree or the top-level metric and target.
 
     ## WRITTEN BY AI ##
     """
@@ -73,7 +106,7 @@ def test_rule_requires_checks_or_shorthand():
     with_operator = WarningRuleArgs(
         code="code",
         operator="lt",
-        **_comparison(threshold=-1),
+        **_comparison(target=-1),
     )
     assert with_operator.effective_checks().operator == "lt"
 
@@ -81,7 +114,7 @@ def test_rule_requires_checks_or_shorthand():
         code="code",
         checks=WarningCheckComparison(
             metric=MetricRef(name="generation_delay"),
-            threshold=0.1,
+            target=0.1,
         ),
     )
     assert with_checks.metric is None
@@ -95,10 +128,10 @@ def test_rule_requires_checks_or_shorthand():
         WarningRuleArgs(
             code="code",
             metric=MetricRef(name="generation_delay"),
-            threshold=0.1,
+            target=0.1,
             checks=WarningCheckComparison(
                 metric=MetricRef(name="generation_delay"),
-                threshold=0.1,
+                target=0.1,
             ),
         )
     with pytest.raises(ValidationError):
@@ -107,7 +140,7 @@ def test_rule_requires_checks_or_shorthand():
             operator="lt",
             checks=WarningCheckComparison(
                 metric=MetricRef(name="generation_delay"),
-                threshold=0.1,
+                target=0.1,
             ),
         )
 
@@ -124,7 +157,7 @@ def test_shorthand_is_not_mutated_and_serializes_stably():
         metric=MetricRef(name="generation_delay"),
         relative_to=MetricRef(name="request_latency.total"),
         operator="le",
-        threshold=0.1,
+        target=0.1,
     )
     dumped = rule.model_dump()
 
@@ -132,7 +165,7 @@ def test_shorthand_is_not_mutated_and_serializes_stably():
     assert dumped["metric"]["name"] == "generation_delay"
     assert dumped["relative_to"]["name"] == "request_latency.total"
     assert dumped["operator"] == "le"
-    assert dumped["threshold"] == pytest.approx(0.1)
+    assert dumped["target"] == pytest.approx(0.1)
 
     revalidated = WarningRuleArgs.model_validate(dumped)
     assert revalidated.checks is None
@@ -214,7 +247,7 @@ def test_check_models_reject_extra_keys():
             {
                 "checks": [_comparison()],
                 "metric": {"name": "generation_delay"},
-                "threshold": 0.1,
+                "target": 0.1,
             }
         )
 
@@ -228,7 +261,7 @@ def test_comparison_operator_defaults_and_validates():
     """
     default = WarningCheckComparison(
         metric=MetricRef(name="generation_delay"),
-        threshold=1,
+        target=1,
     )
     assert default.operator == "gt"
 
@@ -236,7 +269,7 @@ def test_comparison_operator_defaults_and_validates():
         comparison = WarningCheckComparison(
             metric=MetricRef(name="generation_delay"),
             operator=operator,
-            threshold=1,
+            target=1,
         )
         assert comparison.operator == operator
 
@@ -244,31 +277,31 @@ def test_comparison_operator_defaults_and_validates():
         WarningCheckComparison(
             metric=MetricRef(name="generation_delay"),
             operator="bogus",
-            threshold=1,
+            target=1,
         )
 
 
 @pytest.mark.sanity
-def test_thresholds_accept_negative_values():
+def test_targets_accept_negative_values():
     """
-    Comparison and shorthand thresholds allow negatives for lt and le rules.
+    Comparison and shorthand targets allow negatives for lt and le rules.
 
     ## WRITTEN BY AI ##
     """
     comparison = WarningCheckComparison(
         metric=MetricRef(name="generation_delay"),
         operator="lt",
-        threshold=-1,
+        target=-1,
     )
     rule = WarningRuleArgs(
         code="code",
         metric=MetricRef(name="generation_delay"),
         operator="lt",
-        threshold=-1,
+        target=-1,
     )
 
-    assert comparison.threshold == -1
-    assert rule.threshold == -1
+    assert comparison.target == -1
+    assert rule.target == -1
 
 
 @pytest.mark.smoke

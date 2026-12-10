@@ -221,7 +221,7 @@ def _compare(
 
     :param left: Observed value, or a ratio of two observed values
     :param comparison_operator: ``eq``, ``ne``, ``gt``, ``ge``, ``lt``, or ``le``
-    :param right: Configured threshold
+    :param right: Configured target
     :return: Whether the comparison passes
     """
     if comparison_operator == "eq":
@@ -246,9 +246,9 @@ def _try_comparison(
     metrics: GenerativeMetrics,
 ) -> _ComparisonLeaf | None:
     """
-    Return a leaf when the comparison passes its operator and threshold.
+    Return a leaf when the comparison passes its operator and target.
 
-    :param comparison: Metric, operator, and threshold to evaluate
+    :param comparison: Metric, operator, and target to evaluate
     :param rule: Parent rule, used when logging unknown metric paths
     :param warnings: Warnings collected for this benchmark
     :param scheduler_metrics: Compiled scheduler timings
@@ -265,7 +265,7 @@ def _try_comparison(
     if observed is None or (observed.count == 0 and not observed.integer):
         return None
     if comparison.relative_to is None:
-        if not _compare(observed.value, comparison.operator, comparison.threshold):
+        if not _compare(observed.value, comparison.operator, comparison.target):
             return None
         return _ComparisonLeaf(
             comparison=comparison,
@@ -284,7 +284,7 @@ def _try_comparison(
     if baseline is None or baseline.count == 0 or baseline.value <= 0:
         return None
     ratio = observed.value / baseline.value
-    if not _compare(ratio, comparison.operator, comparison.threshold):
+    if not _compare(ratio, comparison.operator, comparison.target):
         return None
     return _ComparisonLeaf(
         comparison=comparison,
@@ -327,7 +327,7 @@ def _warning_from_comparisons(
                     leaf.baseline,
                     leaf.ratio,
                     comparison.operator,
-                    comparison.threshold,
+                    comparison.target,
                 )
             )
         elif leaf.observed.boolean:
@@ -340,7 +340,7 @@ def _warning_from_comparisons(
                     comparison.metric,
                     leaf.observed.value,
                     comparison.operator,
-                    comparison.threshold,
+                    comparison.target,
                 )
             )
         else:
@@ -350,7 +350,7 @@ def _warning_from_comparisons(
                     leaf.observed.value,
                     leaf.observed.count,
                     comparison.operator,
-                    comparison.threshold,
+                    comparison.target,
                 )
             )
 
@@ -361,7 +361,8 @@ def _warning_from_comparisons(
             code=rule.code,
             message=" ".join(message_parts),
             observed=first.ratio,
-            threshold=first_comparison.threshold,
+            operator=first_comparison.operator,
+            target=first_comparison.target,
             unit="ratio",
             sample_count=first.observed.count,
             note=rule.note,
@@ -370,7 +371,8 @@ def _warning_from_comparisons(
         code=rule.code,
         message=" ".join(message_parts),
         observed=first.observed.value,
-        threshold=first_comparison.threshold,
+        operator=first_comparison.operator,
+        target=first_comparison.target,
         unit=(
             "boolean"
             if first.observed.boolean
@@ -410,7 +412,7 @@ def _log_unknown_metric(
             code="unknown_metric",
             message=message,
             observed=0.0,
-            threshold=rule.threshold if rule.threshold is not None else 0.0,
+            target=rule.target if rule.target is not None else 0.0,
             unit="seconds",
             sample_count=0,
         )
@@ -672,15 +674,15 @@ def _distribution_value(
     return float(percentiles["p95"])
 
 
-def _threshold_phrase(operator: WarningOperator, threshold_text: str) -> str:
+def _target_phrase(operator: WarningOperator, target_text: str) -> str:
     """
     :param operator: Comparison operator used by the rule
-    :param threshold_text: Formatted threshold
-    :return: Threshold phrase, with the operator when it is not the default gt
+    :param target_text: Formatted target
+    :return: Target phrase, with the operator when it is not the default gt
     """
     if operator == "gt":
-        return f"threshold {threshold_text}"
-    return f"operator {operator}, threshold {threshold_text}"
+        return f"target {target_text}"
+    return f"operator {operator}, target {target_text}"
 
 
 def _ratio_message(
@@ -690,7 +692,7 @@ def _ratio_message(
     baseline_value: _MetricValue,
     ratio: float,
     operator: WarningOperator,
-    threshold: float,
+    target: float,
 ) -> str:
     """
     :param metric: Numerator metric
@@ -698,8 +700,8 @@ def _ratio_message(
     :param relative_to: Denominator metric
     :param baseline_value: Resolved denominator
     :param ratio: metric_value / baseline_value
-    :param operator: Comparison operator used against the threshold
-    :param threshold: Configured ratio
+    :param operator: Comparison operator used against the target
+    :param target: Configured ratio
     :return: User-facing sentence for a ratio rule
     """
     return (
@@ -708,7 +710,7 @@ def _ratio_message(
         f"{_metric_label(relative_to, integer=baseline_value.integer)} "
         f"({_format_value(metric_value.value, metric_value.integer)} / "
         f"{_format_value(baseline_value.value, baseline_value.integer)}; "
-        f"{_threshold_phrase(operator, _format_ratio(threshold))})."
+        f"{_target_phrase(operator, _format_ratio(target))})."
     )
 
 
@@ -726,18 +728,18 @@ def _count_message(
     metric: MetricRef,
     observed: float,
     operator: WarningOperator,
-    threshold: float,
+    target: float,
 ) -> str:
     """
     :param metric: Count that passed the comparison
     :param observed: Observed count
-    :param operator: Comparison operator used against the threshold
-    :param threshold: Configured count
+    :param operator: Comparison operator used against the target
+    :param target: Configured count
     :return: User-facing sentence for a rule on a count
     """
     return (
         f"{_metric_label(metric, integer=True)} was {_format_count(observed)} "
-        f"({_threshold_phrase(operator, _format_count(threshold))})."
+        f"({_target_phrase(operator, _format_count(target))})."
     )
 
 
@@ -746,21 +748,21 @@ def _absolute_message(
     observed: float,
     count: int,
     operator: WarningOperator,
-    threshold: float,
+    target: float,
 ) -> str:
     """
     :param metric: Metric that passed the comparison
     :param observed: Observed value in seconds
     :param count: Number of samples in the metric
-    :param operator: Comparison operator used against the threshold
-    :param threshold: Configured threshold in seconds
+    :param operator: Comparison operator used against the target
+    :param target: Configured target in seconds
     :return: User-facing sentence for a single-metric rule
     """
     sample = "sample" if count == 1 else "samples"
     return (
         f"{_metric_label(metric)} was {_format_seconds(observed)} "
         f"over {count} {sample} "
-        f"({_threshold_phrase(operator, _format_seconds(threshold))})."
+        f"({_target_phrase(operator, _format_seconds(target))})."
     )
 
 
@@ -808,7 +810,7 @@ def _format_value(value: float, integer: bool) -> str:
 
 def _format_count(value: float) -> str:
     """
-    :param value: Count, or a threshold or scaled value compared with one
+    :param value: Count, or a target or scaled value compared with one
     :return: A whole number without decimals, otherwise the value as given
     """
     return f"{value:.0f}" if value.is_integer() else str(value)

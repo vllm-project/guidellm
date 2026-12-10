@@ -104,16 +104,16 @@ def _distribution(values: list[float]) -> DistributionSummary | None:
 
 
 def _generation_delay_rule(
-    threshold: float,
+    target: float,
     *,
     enabled: bool = True,
     note: str = "",
 ) -> WarningRuleArgs:
     """
-    :param threshold: Fraction of mean request latency
+    :param target: Fraction of mean request latency
     :param enabled: Whether the rule is evaluated
     :param note: Supplementary text stored on the warning
-    :return: A generation-delay rule with an explicit threshold
+    :return: A generation-delay rule with an explicit target
 
     ## WRITTEN BY AI ##
     """
@@ -122,7 +122,7 @@ def _generation_delay_rule(
         code="generation_delay",
         metric=MetricRef(name="generation_delay", statistic="mean"),
         relative_to=MetricRef(name="request_latency.total", statistic="mean"),
-        threshold=threshold,
+        target=target,
         note=note,
     )
 
@@ -218,7 +218,7 @@ def test_generation_delay_warns_as_a_fraction_of_request_latency():
     assert warning.code == "generation_delay"
     assert warning.unit == "ratio"
     assert warning.observed == pytest.approx(0.4)
-    assert warning.threshold == pytest.approx(0.25)
+    assert warning.target == pytest.approx(0.25)
     assert warning.note == rule.note
     assert warning.sample_count == 2
     assert "40%" in warning.message
@@ -230,13 +230,13 @@ def test_generation_delay_warns_as_a_fraction_of_request_latency():
 
 
 @pytest.mark.sanity
-def test_generation_delay_is_quiet_at_the_threshold_and_when_disabled():
+def test_generation_delay_is_quiet_at_the_target_and_when_disabled():
     """
-    A ratio equal to the threshold, and a disabled rule, produce no warning.
+    A ratio equal to the target, and a disabled rule, produce no warning.
 
     ## WRITTEN BY AI ##
     """
-    at_threshold = _analyze(
+    at_target = _analyze(
         [_generation_delay_rule(0.25)],
         ConcurrentStrategy(streams=1),
         [0.025],
@@ -250,7 +250,7 @@ def test_generation_delay_is_quiet_at_the_threshold_and_when_disabled():
         [_request(start=10.0, targeted=0.0)],
     )
 
-    assert at_threshold == []
+    assert at_target == []
     assert disabled == []
 
 
@@ -269,7 +269,7 @@ def test_unknown_metric_path_is_logged(logot: Logot):
                 enabled=False,
                 code="disabled_rule",
                 metric=MetricRef(name="generation_dealy", statistic="mean"),
-                threshold=0.1,
+                target=0.1,
             )
         ],
         ConcurrentStrategy(streams=1),
@@ -290,7 +290,7 @@ def test_unknown_metric_path_is_logged(logot: Logot):
             WarningRuleArgs(
                 code="generation_delay",
                 metric=MetricRef(name="generation_dealy", statistic="mean"),
-                threshold=0.1,
+                target=0.1,
                 note="Time to first token is above 5 ms.",
             )
         ],
@@ -331,7 +331,7 @@ def test_generation_delay_warns_as_a_fraction_of_ttft():
                     statistic="mean",
                     scale=0.001,
                 ),
-                threshold=0.01,
+                target=0.01,
             )
         ],
         ConcurrentStrategy(streams=1),
@@ -349,7 +349,7 @@ def test_generation_delay_warns_as_a_fraction_of_ttft():
                     statistic="mean",
                     scale=0.001,
                 ),
-                threshold=0.01,
+                target=0.01,
             )
         ],
         ConcurrentStrategy(streams=1),
@@ -363,7 +363,7 @@ def test_generation_delay_warns_as_a_fraction_of_ttft():
     assert warning.code == "generation_delay_ttft"
     assert warning.unit == "ratio"
     assert warning.observed == pytest.approx(0.02)
-    assert warning.threshold == pytest.approx(0.01)
+    assert warning.target == pytest.approx(0.01)
     assert "2%" in warning.message
     assert quiet == []
 
@@ -435,11 +435,11 @@ def test_default_warning_rule_order_and_structure():
     root_late = by_code["root_late"]
     assert isinstance(root_late.checks, WarningCheckGroup)
     assert root_late.checks.match == "any"
-    assert by_code["worker_loop_lag_ttft"].threshold == pytest.approx(0.1)
-    assert by_code["error_rate"].threshold == pytest.approx(0.05)
+    assert by_code["worker_loop_lag_ttft"].target == pytest.approx(0.1)
+    assert by_code["error_rate"].target == pytest.approx(0.05)
     dataset_incomplete = by_code["dataset_incomplete"]
     assert dataset_incomplete.operator == "eq"
-    assert dataset_incomplete.threshold == pytest.approx(1)
+    assert dataset_incomplete.target == pytest.approx(1)
     assert "root_late_p95" not in by_code
     assert "root_late_mean" not in by_code
 
@@ -465,11 +465,11 @@ def test_trace_attribution_warns_when_generation_and_root_delay_are_high():
     assert warning.code == "trace_generation_delay_root_late"
     assert warning.unit == "ratio"
     assert warning.observed == pytest.approx(0.02)
-    assert warning.threshold == pytest.approx(0.01)
+    assert warning.target == pytest.approx(0.01)
     assert warning.sample_count == 1
     assert "2%" in warning.message
     assert "mean root dispatch delay was 1.000s" in warning.message
-    assert "threshold 0.250s" in warning.message
+    assert "target 0.250s" in warning.message
 
 
 @pytest.mark.sanity
@@ -579,7 +579,7 @@ def test_when_ne_skips_matching_strategy():
 
 
 @pytest.mark.sanity
-def test_root_late_warns_when_mean_exceeds_threshold():
+def test_root_late_warns_when_mean_exceeds_target():
     """
     root_late fires when mean root dispatch delay is high.
 
@@ -604,7 +604,7 @@ def test_root_late_warns_when_mean_exceeds_threshold():
 
 
 @pytest.mark.sanity
-def test_root_late_warns_when_p95_exceeds_threshold():
+def test_root_late_warns_when_p95_exceeds_target():
     """
     root_late fires when p95 root dispatch delay is high even if mean is low.
 
@@ -624,7 +624,9 @@ def test_root_late_warns_when_p95_exceeds_threshold():
     assert len(warnings) == 1
     warning = warnings[0]
     assert warning.code == "root_late"
+    assert warning.operator == "gt"
     assert warning.observed == pytest.approx(1.0)
+    assert warning.target == pytest.approx(0.75)
     assert warning.sample_count == 20
     assert "p95 root dispatch delay" in warning.message
     assert "mean root dispatch delay" not in warning.message
@@ -669,10 +671,10 @@ def test_ratio_message_keeps_sub_millisecond_precision():
     assert "0.012s" in message
 
 
-def _error_rate_rule(threshold: float) -> WarningRuleArgs:
+def _error_rate_rule(target: float) -> WarningRuleArgs:
     """
-    :param threshold: Fraction of all requests that errored
-    :return: An error-rate rule with an explicit threshold
+    :param target: Fraction of all requests that errored
+    :return: An error-rate rule with an explicit target
 
     ## WRITTEN BY AI ##
     """
@@ -680,7 +682,7 @@ def _error_rate_rule(threshold: float) -> WarningRuleArgs:
         code="error_rate",
         metric=MetricRef(name="request_totals.errored"),
         relative_to=MetricRef(name="request_totals.total"),
-        threshold=threshold,
+        target=target,
     )
 
 
@@ -712,7 +714,7 @@ def test_error_rate_warns_as_a_fraction_of_requests():
         [],
         request_totals=_totals(errored=10, total=10),
     )
-    at_threshold = _analyze(
+    at_target = _analyze(
         [_error_rate_rule(0.05)],
         ConcurrentStrategy(streams=1),
         [],
@@ -740,10 +742,9 @@ def test_error_rate_warns_as_a_fraction_of_requests():
     assert warning.observed == pytest.approx(1.0)
     assert warning.sample_count == 10
     assert warning.message == (
-        "request totals.errored was 100% of request totals.total "
-        "(10 / 10; threshold 5%)."
+        "request totals.errored was 100% of request totals.total (10 / 10; target 5%)."
     )
-    assert at_threshold == []
+    assert at_target == []
     assert quiet == []
     assert no_requests == []
 
@@ -751,7 +752,7 @@ def test_error_rate_warns_as_a_fraction_of_requests():
 @pytest.mark.sanity
 def test_count_rule_compares_the_count_itself():
     """
-    A rule on a count without a baseline prints the count and the threshold as
+    A rule on a count without a baseline prints the count and the target as
     configured, in the count unit.
 
     ## WRITTEN BY AI ##
@@ -759,7 +760,7 @@ def test_count_rule_compares_the_count_itself():
     rule = WarningRuleArgs(
         code="any_error",
         metric=MetricRef(name="request_totals.errored"),
-        threshold=2.5,
+        target=2.5,
     )
     warned = _analyze(
         [rule],
@@ -780,7 +781,7 @@ def test_count_rule_compares_the_count_itself():
     assert warning.unit == "count"
     assert warning.observed == pytest.approx(3.0)
     assert warning.sample_count == 3
-    assert warning.message == "request totals.errored was 3 (threshold 2.5)."
+    assert warning.message == "request totals.errored was 3 (target 2.5)."
     assert quiet == []
 
 
@@ -796,7 +797,7 @@ def test_checks_based_error_rate_matches_shorthand():
         checks=WarningCheckComparison(
             metric=MetricRef(name="request_totals.errored"),
             relative_to=MetricRef(name="request_totals.total"),
-            threshold=0.05,
+            target=0.05,
         ),
     )
     shorthand = _analyze(
@@ -817,8 +818,7 @@ def test_checks_based_error_rate_matches_shorthand():
     assert len(checks_based) == 1
     assert checks_based[0] == shorthand[0]
     assert checks_based[0].message == (
-        "request totals.errored was 100% of request totals.total "
-        "(10 / 10; threshold 5%)."
+        "request totals.errored was 100% of request totals.total (10 / 10; target 5%)."
     )
 
 
@@ -833,7 +833,7 @@ def test_checks_based_count_leaf_uses_the_count_unit():
         code="any_error",
         checks=WarningCheckComparison(
             metric=MetricRef(name="request_totals.errored"),
-            threshold=2.5,
+            target=2.5,
         ),
     )
     warned = _analyze(
@@ -849,7 +849,7 @@ def test_checks_based_count_leaf_uses_the_count_unit():
     assert warning.unit == "count"
     assert warning.observed == pytest.approx(3.0)
     assert warning.sample_count == 3
-    assert warning.message == "request totals.errored was 3 (threshold 2.5)."
+    assert warning.message == "request totals.errored was 3 (target 2.5)."
 
 
 @pytest.mark.sanity
@@ -869,11 +869,11 @@ def test_mixed_units_in_one_group_use_the_first_passing_leaf():
                     relative_to=MetricRef(
                         name="request_latency.total", statistic="mean"
                     ),
-                    threshold=0.25,
+                    target=0.25,
                 ),
                 WarningCheckComparison(
                     metric=MetricRef(name="request_totals.errored"),
-                    threshold=2,
+                    target=2,
                 ),
             ],
         ),
@@ -898,7 +898,7 @@ def test_mixed_units_in_one_group_use_the_first_passing_leaf():
 @pytest.mark.sanity
 def test_count_leaf_with_zero_count_is_skipped():
     """
-    A count of zero does not pass even a threshold of zero.
+    A count of zero does not pass even a target of zero.
 
     ## WRITTEN BY AI ##
     """
@@ -906,7 +906,7 @@ def test_count_leaf_with_zero_count_is_skipped():
         code="any_error",
         checks=WarningCheckComparison(
             metric=MetricRef(name="request_totals.errored"),
-            threshold=0,
+            target=0,
         ),
     )
     warnings = _analyze(
@@ -932,29 +932,31 @@ def test_count_leaf_with_zero_count_is_skipped():
         ("ne", False),
     ],
 )
-def test_comparison_operators_at_the_threshold(operator, warns):
+def test_comparison_operators_at_the_target(operator, warns):
     """
-    Each operator decides a tie at the threshold as its name implies.
+    Each operator decides a tie at the target as its name implies.
 
     ## WRITTEN BY AI ##
     """
     rule = WarningRuleArgs(
-        code="at_threshold",
+        code="at_target",
         metric=MetricRef(name="generation_delay", statistic="mean"),
         operator=operator,
-        threshold=0.5,
+        target=0.5,
     )
     warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.5], [])
 
     assert bool(warnings) is warns
     if warns:
+        assert warnings[0].operator == operator
         assert warnings[0].observed == pytest.approx(0.5)
+        assert warnings[0].target == pytest.approx(0.5)
 
 
 @pytest.mark.sanity
 def test_lt_comparison_reports_the_operator():
     """
-    A non-default operator is named in the message and threshold phrase.
+    A non-default operator is named in the message and target phrase.
 
     ## WRITTEN BY AI ##
     """
@@ -962,16 +964,18 @@ def test_lt_comparison_reports_the_operator():
         code="low_generation_delay",
         metric=MetricRef(name="generation_delay", statistic="mean"),
         operator="lt",
-        threshold=1.0,
+        target=1.0,
     )
     warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.5], [])
 
     assert len(warnings) == 1
     warning = warnings[0]
+    assert warning.operator == "lt"
     assert warning.unit == "seconds"
     assert warning.observed == pytest.approx(0.5)
+    assert warning.target == pytest.approx(1.0)
     assert "operator lt" in warning.message
-    assert "threshold 1.000s" in warning.message
+    assert "target 1.000s" in warning.message
 
     quiet = _analyze([rule], ConcurrentStrategy(streams=1), [1.5], [])
     assert quiet == []
@@ -989,16 +993,18 @@ def test_ratio_lt_comparison_reports_the_operator():
         metric=MetricRef(name="generation_delay", statistic="mean"),
         relative_to=MetricRef(name="request_latency.total", statistic="mean"),
         operator="lt",
-        threshold=0.5,
+        target=0.5,
     )
     warnings = _analyze([rule], ConcurrentStrategy(streams=1), [0.04], [0.10])
 
     assert len(warnings) == 1
     warning = warnings[0]
+    assert warning.operator == "lt"
     assert warning.unit == "ratio"
     assert warning.observed == pytest.approx(0.4)
+    assert warning.target == pytest.approx(0.5)
     assert "operator lt" in warning.message
-    assert "threshold 50%" in warning.message
+    assert "target 50%" in warning.message
 
 
 @pytest.mark.sanity
@@ -1012,7 +1018,7 @@ def test_eq_zero_on_a_count_fires():
         code="no_errors",
         metric=MetricRef(name="request_totals.errored"),
         operator="eq",
-        threshold=0,
+        target=0,
     )
     warnings = _analyze(
         [rule],
@@ -1024,9 +1030,11 @@ def test_eq_zero_on_a_count_fires():
 
     assert len(warnings) == 1
     warning = warnings[0]
+    assert warning.operator == "eq"
     assert warning.unit == "count"
     assert warning.observed == pytest.approx(0.0)
-    assert warning.message == "request totals.errored was 0 (operator eq, threshold 0)."
+    assert warning.target == pytest.approx(0.0)
+    assert warning.message == "request totals.errored was 0 (operator eq, target 0)."
 
 
 @pytest.mark.sanity
@@ -1041,7 +1049,7 @@ def test_unknown_metric_never_passes_an_inequality(operator):
         code="bad_path",
         metric=MetricRef(name="generation_dealy", statistic="mean"),
         operator=operator,
-        threshold=1,
+        target=1,
     )
     warnings = _analyze([rule], ConcurrentStrategy(streams=1), [], [])
 
@@ -1059,7 +1067,7 @@ def test_boolean_comparisons_and_conditions_use_different_equality():
         code="incomplete_comparison",
         metric=MetricRef(name="dataset_incomplete"),
         operator="eq",
-        threshold=1,
+        target=1,
     )
     compared = _analyze(
         [comparison],
@@ -1069,13 +1077,14 @@ def test_boolean_comparisons_and_conditions_use_different_equality():
         dataset_incomplete=True,
     )
     assert len(compared) == 1
+    assert compared[0].operator == "eq"
     assert compared[0].unit == "boolean"
     assert "was true" in compared[0].message
 
     numeric_when = WarningRuleArgs(
         code="incomplete_when",
         metric=MetricRef(name="dataset_incomplete"),
-        threshold=0,
+        target=0,
         when=WarningCondition(name="dataset_incomplete", value=1),
     )
     strict = _analyze(
@@ -1090,7 +1099,7 @@ def test_boolean_comparisons_and_conditions_use_different_equality():
     boolean_when = WarningRuleArgs(
         code="incomplete_when",
         metric=MetricRef(name="dataset_incomplete"),
-        threshold=0,
+        target=0,
         when=WarningCondition(name="dataset_incomplete", value=True),
     )
     matched = _analyze(
@@ -1118,11 +1127,11 @@ def test_unknown_metric_in_all_group_does_not_fire_rule():
             checks=[
                 WarningCheckComparison(
                     metric=MetricRef(name="root_dispatch_delay", statistic="mean"),
-                    threshold=0.1,
+                    target=0.1,
                 ),
                 WarningCheckComparison(
                     metric=MetricRef(name="generation_dealy", statistic="mean"),
-                    threshold=0.1,
+                    target=0.1,
                 ),
             ],
         ),
@@ -1166,7 +1175,7 @@ def _dataset_incomplete_rule() -> WarningRuleArgs:
         code="dataset_incomplete",
         metric=MetricRef(name="dataset_incomplete"),
         operator="eq",
-        threshold=1,
+        target=1,
         when=WarningCondition(name="strategy_type", value="trace"),
         note="The trace dataset was not fully loaded.",
     )
@@ -1224,7 +1233,7 @@ def test_trace_root_lateness_ignores_later_turns():
             WarningRuleArgs(
                 code="trace_root_late",
                 metric=MetricRef(name="root_dispatch_delay", statistic="max"),
-                threshold=0.1,
+                target=0.1,
             )
         ],
         TraceReplayStrategy(),
@@ -1256,12 +1265,12 @@ def test_trace_root_lateness_uses_the_configured_statistic():
     p95_rule = WarningRuleArgs(
         code="trace_root_late",
         metric=MetricRef(name="root_dispatch_delay", statistic="p95"),
-        threshold=0.1,
+        target=0.1,
     )
     max_rule = WarningRuleArgs(
         code="trace_root_late",
         metric=MetricRef(name="root_dispatch_delay", statistic="max"),
-        threshold=0.1,
+        target=0.1,
     )
 
     quiet = _analyze(
@@ -1306,7 +1315,7 @@ def test_first_turn_dispatch_delay_includes_every_arrival_schedule(strategy):
             WarningRuleArgs(
                 code="trace_root_late",
                 metric=MetricRef(name="root_dispatch_delay", statistic="max"),
-                threshold=0.1,
+                target=0.1,
             )
         ],
         strategy,
@@ -1341,7 +1350,7 @@ def test_closed_loop_profiles_have_no_root_dispatch_delay(strategy):
             WarningRuleArgs(
                 code="trace_root_late",
                 metric=MetricRef(name="root_dispatch_delay", statistic="max"),
-                threshold=0.1,
+                target=0.1,
             )
         ],
         strategy,
@@ -1363,24 +1372,28 @@ def test_warning_serializes_its_measurement():
 
     ## WRITTEN BY AI ##
     """
-    dumped = BenchmarkWarning(
+    warning = BenchmarkWarning(
         code="generation_delay",
         message="mean generation delay was 40% of mean request latency.",
         observed=0.4,
-        threshold=0.25,
+        operator="lt",
+        target=0.25,
         unit="ratio",
         sample_count=4,
-    ).model_dump()
+    )
+    dumped = warning.model_dump()
 
     assert dumped == {
         "code": "generation_delay",
         "message": "mean generation delay was 40% of mean request latency.",
         "observed": 0.4,
-        "threshold": 0.25,
+        "operator": "lt",
+        "target": 0.25,
         "unit": "ratio",
         "sample_count": 4,
         "note": "",
     }
+    assert BenchmarkWarning.model_validate(dumped) == warning
 
 
 @pytest.mark.sanity
@@ -1404,7 +1417,7 @@ def test_console_prints_warnings_grouped_by_strategy():
         code="generation_delay",
         message="mean generation delay was 40% of mean request latency.",
         observed=0.4,
-        threshold=0.25,
+        target=0.25,
         unit="ratio",
         sample_count=1,
         note="See https://example.com/warnings",

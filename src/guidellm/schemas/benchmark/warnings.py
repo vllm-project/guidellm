@@ -78,7 +78,7 @@ class WarningCondition(StandardBaseModel):
 
 
 class WarningCheckComparison(StandardBaseModel):
-    """One metric compared with an optional baseline and a threshold."""
+    """One metric compared with an optional baseline and a target."""
 
     model_config = standard_model_config(extra="forbid")
 
@@ -94,12 +94,12 @@ class WarningCheckComparison(StandardBaseModel):
         default="gt",
         exclude_if=lambda value: value == "gt",
         description=(
-            "How the observed value is compared with the threshold: eq, ne, "
+            "How the observed value is compared with the target: eq, ne, "
             "gt, ge, lt, or le. Compares the resolved number, so a boolean "
             "metric is 1.0 or 0.0."
         ),
     )
-    threshold: float = Field(
+    target: float = Field(
         description=(
             "Comparison passes when the operator holds between the observed "
             "value and this number. A ratio when relative_to is set, otherwise "
@@ -131,7 +131,7 @@ class WarningRuleArgs(StandardBaseModel):
     """Post-benchmark warning defined by a tree of metric comparisons.
 
     Set ``checks`` to a comparison or a group. Alternatively set ``metric``,
-    ``operator`` (default ``gt``), and ``threshold`` (and optional
+    ``operator`` (default ``gt``), and ``target`` (and optional
     ``relative_to``) at the top level for a single comparison.
     """
 
@@ -159,9 +159,9 @@ class WarningRuleArgs(StandardBaseModel):
         exclude_if=lambda value: value is None or value == "gt",
         description="Top-level comparison operator when ``checks`` is omitted",
     )
-    threshold: float | None = Field(
+    target: float | None = Field(
         default=None,
-        description="Top-level threshold when ``checks`` is omitted",
+        description="Top-level target when ``checks`` is omitted",
     )
     checks: WarningCheckNode | None = Field(
         default=None,
@@ -186,16 +186,16 @@ class WarningRuleArgs(StandardBaseModel):
     def _validate_checks_or_shorthand(self) -> WarningRuleArgs:
         has_shorthand = any(
             value is not None
-            for value in (self.metric, self.relative_to, self.operator, self.threshold)
+            for value in (self.metric, self.relative_to, self.operator, self.target)
         )
         if self.checks is not None:
             if has_shorthand:
                 raise ValueError(
-                    "Set checks or top-level metric/operator/threshold, not both"
+                    "Set checks or top-level metric/operator/target, not both"
                 )
             return self
-        if self.metric is None or self.threshold is None:
-            raise ValueError("metric and threshold are required when checks is omitted")
+        if self.metric is None or self.target is None:
+            raise ValueError("metric and target are required when checks is omitted")
         return self
 
     def effective_checks(self) -> WarningCheckNode | None:
@@ -208,13 +208,13 @@ class WarningRuleArgs(StandardBaseModel):
         """
         if self.checks is not None:
             return self.checks
-        if self.metric is None or self.threshold is None:
+        if self.metric is None or self.target is None:
             return None
         return WarningCheckComparison(
             metric=self.metric,
             relative_to=self.relative_to,
             operator=self.operator or "gt",
-            threshold=self.threshold,
+            target=self.target,
         )
 
 
@@ -235,7 +235,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 statistic="mean",
                 scale=0.001,
             ),
-            threshold=0.01,
+            target=0.01,
             when=WarningCondition(name="strategy_type", operator="ne", value="trace"),
             note=(
                 "This means that the benchmark was likely bottlenecked by the "
@@ -255,7 +255,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                             statistic="mean",
                             scale=0.001,
                         ),
-                        threshold=0.01,
+                        target=0.01,
                     ),
                     WarningCheckGroup(
                         match="any",
@@ -264,13 +264,13 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                                 metric=MetricRef(
                                     name="root_dispatch_delay", statistic="mean"
                                 ),
-                                threshold=0.25,
+                                target=0.25,
                             ),
                             WarningCheckComparison(
                                 metric=MetricRef(
                                     name="root_dispatch_delay", statistic="p95"
                                 ),
-                                threshold=0.75,
+                                target=0.75,
                             ),
                         ],
                     ),
@@ -290,7 +290,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 statistic="mean",
                 scale=0.001,
             ),
-            threshold=0.1,
+            target=0.1,
             note=(
                 "This means that GuideLLM's worker event loops ran late, which "
                 "may overstate time to first token."
@@ -303,11 +303,11 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 checks=[
                     WarningCheckComparison(
                         metric=MetricRef(name="root_dispatch_delay", statistic="mean"),
-                        threshold=0.25,
+                        target=0.25,
                     ),
                     WarningCheckComparison(
                         metric=MetricRef(name="root_dispatch_delay", statistic="p95"),
-                        threshold=0.75,
+                        target=0.75,
                     ),
                 ],
             ),
@@ -320,7 +320,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
             code="dataset_incomplete",
             metric=MetricRef(name="dataset_incomplete"),
             operator="eq",
-            threshold=1,
+            target=1,
             when=WarningCondition(name="strategy_type", value="trace"),
             note=(
                 "The trace dataset was not fully loaded. This could result in "
@@ -333,7 +333,7 @@ def default_warning_rules() -> list[WarningRuleArgs]:
             code="error_rate",
             metric=MetricRef(name="request_totals.errored"),
             relative_to=MetricRef(name="request_totals.total"),
-            threshold=0.05,
+            target=0.05,
             note=(
                 "The latency tables cover only successful requests, while the "
                 "throughput table counts errored requests too. Check the "

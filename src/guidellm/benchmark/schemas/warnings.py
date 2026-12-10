@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from guidellm.schemas.base.base import StandardBaseModel
+from guidellm.schemas.benchmark.warnings import WarningOperator
 
 __all__ = ["BenchmarkWarning"]
 
@@ -23,9 +24,16 @@ class BenchmarkWarning(StandardBaseModel):
     code: str = Field(description="Stable identifier for this warning")
     message: str = Field(description="User-facing description of what went wrong")
     observed: float = Field(
-        description="Observed value compared with the threshold",
+        description="Observed value compared with the target",
     )
-    threshold: float = Field(
+    operator: WarningOperator = Field(
+        default="gt",
+        description=(
+            "Operator that passed between the observed value and the target: "
+            "eq, ne, gt, ge, lt, or le"
+        ),
+    )
+    target: float = Field(
         description="Configured value the observed value was compared against",
     )
     unit: WarningUnit = Field(

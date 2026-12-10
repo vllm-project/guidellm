@@ -790,7 +790,7 @@ class TestBenchmarkScenarioEnvVars:
         """
         monkeypatch.setenv(
             "GUIDELLM__SPEC__METRICS__WARNINGS",
-            '[{"code":"from_env","metric":{"name":"generation_delay"},"threshold":1}]',
+            '[{"code":"from_env","metric":{"name":"generation_delay"},"target":1}]',
         )
         monkeypatch.setenv(
             "GUIDELLM__SPEC__METRICS__KIND",
@@ -820,7 +820,7 @@ class TestBenchmarkScenarioEnvVars:
         """
         monkeypatch.setenv(
             "GUIDELLM__SPEC__METRICS__WARNINGS",
-            '[{"code":"from_env","metric":{"name":"generation_delay"},"threshold":1}]',
+            '[{"code":"from_env","metric":{"name":"generation_delay"},"target":1}]',
         )
 
         scenario = BenchmarkScenario.model_validate(
@@ -837,7 +837,7 @@ class TestBenchmarkScenarioEnvVars:
                             {
                                 "code": "from_spec",
                                 "metric": {"name": "generation_delay"},
-                                "threshold": 2,
+                                "target": 2,
                             }
                         ],
                     },
@@ -919,7 +919,7 @@ class TestMetricsArgsValidation:
                         {
                             "code": "slow_ttft",
                             "metric": {"name": "time_to_first_token_ms.total"},
-                            "threshold": 250,
+                            "target": 250,
                         }
                     ],
                 },
@@ -985,7 +985,7 @@ class TestMetricsArgsValidation:
 
     def test_metrics_warnings_shorthand_preserved_in_serialization(self):
         """
-        A shorthand warning rule serializes with metric and threshold, not checks.
+        A shorthand warning rule serializes with metric and target, not checks.
 
         ## WRITTEN BY AI ##
         """
@@ -1001,7 +1001,7 @@ class TestMetricsArgsValidation:
                         {
                             "code": "shorthand",
                             "metric": {"name": "generation_delay"},
-                            "threshold": 0.1,
+                            "target": 0.1,
                         }
                     ],
                 },
@@ -1014,7 +1014,7 @@ class TestMetricsArgsValidation:
         assert "checks" not in rule
         assert "operator" not in rule
         assert rule["metric"]["name"] == "generation_delay"
-        assert rule["threshold"] == pytest.approx(0.1)
+        assert rule["target"] == pytest.approx(0.1)
 
         reloaded = BenchmarkArgs.model_validate(
             {
@@ -1034,7 +1034,7 @@ class TestMetricsArgsValidation:
 
     def test_metrics_warnings_operator_round_trip(self):
         """
-        A shorthand operator and negative threshold survive serialization.
+        A shorthand operator and negative target survive serialization.
 
         ## WRITTEN BY AI ##
         """
@@ -1051,7 +1051,7 @@ class TestMetricsArgsValidation:
                             "code": "low",
                             "metric": {"name": "generation_delay"},
                             "operator": "lt",
-                            "threshold": -0.5,
+                            "target": -0.5,
                         }
                     ],
                 },
@@ -1062,7 +1062,7 @@ class TestMetricsArgsValidation:
         serialized = args.metrics.model_dump(mode="json")
         rule = serialized["warnings"][0]
         assert rule["operator"] == "lt"
-        assert rule["threshold"] == pytest.approx(-0.5)
+        assert rule["target"] == pytest.approx(-0.5)
 
         reloaded = BenchmarkArgs.model_validate(
             {
@@ -1078,7 +1078,7 @@ class TestMetricsArgsValidation:
         effective = reloaded.metrics.warnings[0].effective_checks()
         assert effective is not None
         assert effective.operator == "lt"
-        assert effective.threshold == pytest.approx(-0.5)
+        assert effective.target == pytest.approx(-0.5)
 
     def test_metrics_warnings_checks_round_trip(self):
         """
@@ -1106,14 +1106,14 @@ class TestMetricsArgsValidation:
                                             "statistic": "mean",
                                         },
                                         "operator": "ge",
-                                        "threshold": 0.25,
+                                        "target": 0.25,
                                     },
                                     {
                                         "metric": {
                                             "name": "root_dispatch_delay",
                                             "statistic": "p95",
                                         },
-                                        "threshold": 0.75,
+                                        "target": 0.75,
                                     },
                                 ],
                             },
@@ -1164,10 +1164,10 @@ class TestMetricsArgsValidation:
                             {
                                 "code": "mixed",
                                 "metric": {"name": "generation_delay"},
-                                "threshold": 0.1,
+                                "target": 0.1,
                                 "checks": {
                                     "metric": {"name": "generation_delay"},
-                                    "threshold": 0.1,
+                                    "target": 0.1,
                                 },
                             }
                         ],
@@ -1191,7 +1191,7 @@ class TestMetricsArgsValidation:
                                 "operator": "lt",
                                 "checks": {
                                     "metric": {"name": "generation_delay"},
-                                    "threshold": 0.1,
+                                    "target": 0.1,
                                 },
                             }
                         ],

@@ -1042,7 +1042,7 @@ async def test_warnings_column_is_a_json_list(tmp_path: Path):
         code="generation_delay",
         message="mean generation delay was 40% of mean request latency.",
         observed=0.4,
-        threshold=0.25,
+        target=0.25,
         unit="ratio",
         sample_count=1,
         note="See https://example.com/warnings",
@@ -1064,4 +1064,8 @@ async def test_warnings_column_is_a_json_list(tmp_path: Path):
 
     assert index < interval_index
     assert json.loads(rows[3][index]) == []
-    assert json.loads(rows[4][index]) == [warning.model_dump()]
+    records = json.loads(rows[4][index])
+    assert records == [warning.model_dump()]
+    assert records[0]["operator"] == "gt"
+    assert records[0]["target"] == 0.25
+    assert "threshold" not in records[0]

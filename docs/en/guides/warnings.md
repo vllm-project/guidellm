@@ -1,6 +1,6 @@
 # Warnings
 
-After each benchmark, GuideLLM can report a warning when a metric, or the ratio of two metrics, crosses a threshold. The run still completes. Warnings are printed after the console tables and stored on each benchmark in the JSON report.
+After each benchmark, GuideLLM can report a warning when a metric, or the ratio of two metrics, passes a comparison. The run still completes. Warnings are printed after the console tables and stored on each benchmark in the JSON report.
 
 Rules live on the generative metrics configuration, under `metrics.warnings`. Set them in a scenario file or with `--metrics`. Omitting the field keeps the built-in rules. Setting the field replaces those rules, so include every rule you still want.
 
@@ -36,20 +36,18 @@ See `default_warning_rules()` in `src/guidellm/schemas/benchmark/warnings.py` fo
 Each entry in `metrics.warnings` has:
 
 - `code`: free-form tag stored on the warning. Any string is accepted. Short snake_case tags are the convention, and the tag does not have to match the metric name. Intended for easy identification in the machine readable output.
-- `checks`: optional tree of comparisons. A leaf has `metric`, optional `relative_to`, `operator`, and `threshold`. A group has `match` (`all` or `any`, default `all`) and nested `checks`. When `checks` is omitted, set top-level `metric`, optional `relative_to`, `operator`, and `threshold` for one comparison. A rule warns once; the message lists every comparison that passed, and the reported `observed`, `threshold`, `unit`, and `sample_count` come from the first one.
+- `checks`: optional tree of comparisons. A leaf has `metric`, optional `relative_to`, `operator`, and `target`. A group has `match` (`all` or `any`, default `all`) and nested `checks`. When `checks` is omitted, set top-level `metric`, optional `relative_to`, `operator`, and `target` for one comparison. A rule warns once; the message lists every comparison that passed, and the reported `observed`, `operator`, `target`, `unit`, and `sample_count` come from the first one.
 - `metric.name`: dotted path into the compiled scheduler metrics or generative metrics (top-level shorthand when `checks` is omitted).
 - `metric.statistic`: `mean`, `max`, `p95`, or `sum`. The default is `mean`.
-- `relative_to`: optional second metric. When set, the observed value is `metric / relative_to` and `threshold` is a fraction. When omitted, the observed value is the metric itself and `threshold` is in that metric's units.
-- `operator`: how the observed value is compared with `threshold`: `gt` (default), `ge`, `lt`, `le`, `eq`, or `ne`. For example, `operator: lt` warns when the metric falls below the threshold. Comparisons use the resolved number, so a boolean metric is `1.0` or `0.0` and `eq`/`ne` use exact float equality; prefer `ge`/`le` for ratios and means. Rule messages name the operator when it is not `gt`. Thresholds may be negative.
-- `threshold`: the number the observed value is compared against. The comparison passes when `operator` holds between them.
+- `relative_to`: optional second metric. When set, the observed value is `metric / relative_to` and `target` is a fraction. When omitted, the observed value is the metric itself and `target` is in that metric's units.
+- `operator`: how the observed value is compared with `target`: `gt` (default), `ge`, `lt`, `le`, `eq`, or `ne`. For example, `operator: lt` warns when the metric falls below the target. Comparisons use the resolved number, so a boolean metric is `1.0` or `0.0` and `eq`/`ne` use exact float equality; prefer `ge`/`le` for ratios and means. Rule messages name the operator when it is not `gt`. Targets may be negative.
+- `target`: the number the observed value is compared against. The comparison passes when `operator` evaluates to true between the two values.
 - `metric.scale` / `relative_to.scale`: multiply the statistic before comparing. The default is `1`. Use `0.001` when a millisecond metric is compared with a seconds metric.
 - `enabled`: set to `false` to keep the rule in the file without reporting it.
 - `note`: extra context printed under the measured sentence. Use it for what to change, or for a link.
 - `when`: optional path, `operator` (`eq` default, or `ne`), and `value`. The rule runs only when that path matches. The comparison uses the raw value, so `True` is not equal to `1` and text such as a strategy type is supported. Use `when` for non-numeric metrics; comparisons are numeric.
 
-The earlier `when.equals` and `when.not_equals` fields are removed. Configs, and saved reports that embed the warning config, must use `operator` and `value` instead.
-
-A boolean metric compares as true or false. In a comparison it is `1.0` or `0.0`, so `operator: eq` with `threshold: 1` matches true. In `when`, the value stays a boolean and `True` does not match `1`. A path that ends on a count, such as `request_totals.errored`, is used as that number: the statistic does not apply, the count prints as a whole number, and the warning unit is `count`.
+A boolean metric compares as true or false. In a comparison it is `1.0` or `0.0`, so `operator: eq` with `target: 1` matches true. In `when`, the value stays a boolean and `True` does not match `1`. A path that ends on a count, such as `request_totals.errored`, is used as that number: the statistic does not apply, the count prints as a whole number, and the warning unit is `count`.
 
 A status breakdown is not one distribution. `time_to_first_token_ms` has a separate summary for `successful`, `incomplete`, `errored`, and `total`. The path segment `.total` selects the summary that includes every status. `statistic: mean` then selects the mean of that summary. The two are independent, so the mean of time to first token is `time_to_first_token_ms.total` with `statistic: mean`. `request_latency.total` has the same shape. `generation_delay` is already one distribution, so its path has no status segment.
 
@@ -77,7 +75,7 @@ A trace run can warn when the dataset was not fully loaded, and stay quiet for e
   metric:
     name: dataset_incomplete
   operator: eq
-  threshold: 1
+  target: 1
   when:
     name: strategy_type
     value: trace
@@ -96,17 +94,17 @@ A rule can combine comparisons. This one warns when dataset generation is slow a
         relative_to:
           name: time_to_first_token_ms.total
           scale: 0.001
-        threshold: 0.01
+        target: 0.01
       - match: any
         checks:
           - metric:
               name: root_dispatch_delay
               statistic: mean
-            threshold: 0.25
+            target: 0.25
           - metric:
               name: root_dispatch_delay
               statistic: p95
-            threshold: 0.75
+            target: 0.75
   when:
     name: strategy_type
     value: trace
@@ -127,7 +125,7 @@ spec:
         relative_to:
           name: request_latency.total
           statistic: mean
-        threshold: 0.25
+        target: 0.25
         note: >-
           Dataset generation is a large share of request time.
           https://github.com/vllm-project/guidellm/blob/main/docs/en/guides/warnings.md
@@ -135,7 +133,7 @@ spec:
         metric:
           name: time_to_first_token_ms.total
           statistic: mean
-        threshold: 250
+        target: 250
         note: Time to first token is above 250 ms.
 ```
 
@@ -159,7 +157,7 @@ guidellm run \
   --backend kind=openai_http,target=http://localhost:8000 \
   --profile kind=concurrent,streams=5 \
   --constraint kind=max_duration,seconds=20 \
-  --data kind=synthetic_text,prompt_tokens=128,output_tokens=256  --metrics '{"kind":"generative","warnings":[{"code":"slow_ttft","metric":{"name":"time_to_first_token_ms.total"},"threshold":250,"note":"Time to first token is above 250 ms."}]}'
+  --data kind=synthetic_text,prompt_tokens=128,output_tokens=256  --metrics '{"kind":"generative","warnings":[{"code":"slow_ttft","metric":{"name":"time_to_first_token_ms.total"},"target":250,"note":"Time to first token is above 250 ms."}]}'
 ```
 
 ## Environment variable
@@ -169,7 +167,7 @@ guidellm run \
 You must also set `GUIDELLM__SPEC__METRICS__KIND=generative` for this to work.
 
 ```bash
-GUIDELLM__SPEC__METRICS__KIND=generative GUIDELLM__SPEC__METRICS__WARNINGS='[{"code":"generation_delay","metric":{"name":"generation_delay","statistic":"mean"},"relative_to":{"name":"request_latency.total","statistic":"mean"},"threshold":0.25,"note":"Dataset generation is a large share of request time."}]' \
+GUIDELLM__SPEC__METRICS__KIND=generative GUIDELLM__SPEC__METRICS__WARNINGS='[{"code":"generation_delay","metric":{"name":"generation_delay","statistic":"mean"},"relative_to":{"name":"request_latency.total","statistic":"mean"},"target":0.25,"note":"Dataset generation is a large share of request time."}]' \
   guidellm run \
   --backend kind=openai_http,target=http://localhost:8000 \
   --profile kind=concurrent,streams=5 \
@@ -185,11 +183,11 @@ The console prints a group per strategy. Each warning starts with a warning icon
 
 ```text
 Warnings (constant@2.00)
-⚠ mean generation delay was 40% of mean request latency.total (0.040s / 0.100s; threshold 25%).
+⚠ mean generation delay was 40% of mean request latency.total (0.040s / 0.100s; target 25%).
   Dataset generation is a large share of request time.
 ```
 
-The JSON report stores the same record on each benchmark under `warnings`, including `code`, `message`, `observed`, `threshold`, `unit`, `sample_count`, and `note`.
+The JSON report stores the same record on each benchmark under `warnings`, including `code`, `message`, `observed`, `operator`, `target`, `unit`, `sample_count`, and `note`.
 
 The HTML report shows each warning as a card under the header. The card shows the message, and the note when one is set. A report with more than one run labels the card with that run's strategy.
 
