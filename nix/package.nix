@@ -1,10 +1,10 @@
 {
   inputs,
   pkgs,
-  perSystem,
+  python ? import ./packages/python.nix { inherit pkgs; },
+  workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../.; },
 }:
 let
-  python = perSystem.self.python;
   buildTools = [
     pkgs.git
     pkgs.pkg-config
@@ -16,7 +16,6 @@ let
       pkgs.stdenv.cc.cc.lib
       pkgs.zlib
     ];
-  workspace = inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../.; };
   pythonSet =
     (pkgs.callPackage inputs.pyproject-nix.build.packages {
       inherit python;

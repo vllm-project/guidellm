@@ -245,6 +245,9 @@ bin/
 
 ## Nix
 
-# nix
+# Allow nix's lib dir
+!/nix/lib/
+
+# nix builds
 result
 result-*

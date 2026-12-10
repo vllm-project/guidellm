@@ -21,13 +21,22 @@
 
   outputs =
     inputs:
-    inputs.blueprint {
-      inherit inputs;
-      systems = [
-        "aarch64-linux"
-        "x86_64-linux"
-        "aarch64-darwin"
-      ];
-      prefix = "nix/";
+    let
+      blueprint = inputs.blueprint {
+        inherit inputs;
+        systems = [
+          "aarch64-linux"
+          "x86_64-linux"
+          "aarch64-darwin"
+        ];
+        prefix = "nix/";
+      };
+    in
+    blueprint
+    // {
+      # Expose discovered Python variants alongside Blueprint's default package
+      packages = builtins.mapAttrs (
+        system: packages: packages // blueprint.lib.mkAllGuidellm inputs.nixpkgs.legacyPackages.${system}
+      ) blueprint.packages;
     };
 }
