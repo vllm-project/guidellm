@@ -21,11 +21,11 @@ from guidellm.backends.openai.request_handlers.completions import (
 )
 from guidellm.data.finalizers.generative import GenerativeRequestFinalizer
 from guidellm.mock_server.multimodal import mock_pcm16, mock_wav
-from guidellm.scheduler.schemas.conversation_graph import GenerativeConversationGraph
 from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
     GenerationResponse,
+    GenerativeConversationGraph,
     ToolCall,
     ToolCallFunction,
     UsageMetrics,

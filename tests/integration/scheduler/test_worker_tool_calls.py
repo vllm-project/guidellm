@@ -19,11 +19,13 @@ import pytest
 import pytest_asyncio
 
 from guidellm.scheduler import SynchronousStrategy, WorkerProcess
-from guidellm.scheduler.schemas import ConversationEdge
-from guidellm.schemas import GenerationRequest, RequestInfo, RequestSettings
-from guidellm.schemas.conversation.generative import (
+from guidellm.schemas import (
+    ConversationEdge,
+    GenerationRequest,
     GenerativeConversationGraph,
     GenerativeConversationNode,
+    RequestInfo,
+    RequestSettings,
 )
 from guidellm.utils.messaging import InterProcessMessagingQueue
 

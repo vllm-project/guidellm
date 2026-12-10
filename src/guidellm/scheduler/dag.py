@@ -17,11 +17,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Generic, TypeVar
 
-from guidellm.scheduler.schemas import (
-    ConversationEdge,
-    ConversationGraph,
-)
-from guidellm.schemas import RequestInfo
+from guidellm.schemas import ConversationEdge, ConversationGraph, RequestInfo
 
 __all__ = [
     "CompletedNodeData",

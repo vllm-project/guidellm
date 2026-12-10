@@ -24,12 +24,14 @@ from guidellm.scheduler import (
 )
 from guidellm.scheduler.dag import DAGExecutionState
 from guidellm.scheduler.loop_lag import LoopLagHistograms
-from guidellm.scheduler.schemas import (
+from guidellm.schemas import (
     ConversationEdge,
     ConversationGraph,
     ConversationNode,
+    RequestInfo,
+    RequestSettings,
+    RequestTimings,
 )
-from guidellm.schemas import RequestInfo, RequestSettings, RequestTimings
 from guidellm.settings import LoggingSettings
 from guidellm.utils.messaging import InterProcessMessagingQueue
 from guidellm.utils.pipe_stdout import PipeReaderThread

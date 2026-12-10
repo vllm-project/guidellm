@@ -24,8 +24,12 @@ from guidellm.scheduler import (
     worker_group,
 )
 from guidellm.scheduler.loop_lag import LoopLagHistograms
-from guidellm.scheduler.schemas import ConversationGraph, ConversationNode
-from guidellm.schemas import RequestInfo, RequestSettings
+from guidellm.schemas import (
+    ConversationGraph,
+    ConversationNode,
+    RequestInfo,
+    RequestSettings,
+)
 from guidellm.schemas.scheduler import MaxRequestsConstraintArgs
 from guidellm.settings import settings
 

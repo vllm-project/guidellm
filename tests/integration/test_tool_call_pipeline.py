@@ -14,8 +14,7 @@ from datasets import Dataset
 
 from guidellm.data.finalizers import GenerativeRequestFinalizer
 from guidellm.data.preprocessors.mappers import GenerativeColumnMapper
-from guidellm.schemas import GenerationRequest
-from guidellm.schemas.conversation.generative import GenerativeConversationGraph
+from guidellm.schemas import GenerationRequest, GenerativeConversationGraph
 from guidellm.schemas.data import (
     GenerativeColumnMapperArgs,
     GenerativeRequestFinalizerArgs,

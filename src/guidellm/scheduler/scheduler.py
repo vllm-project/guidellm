@@ -21,14 +21,13 @@ from guidellm.scheduler.constraints import (
 from guidellm.scheduler.environments import Environment, NonDistributedEnvironment
 from guidellm.scheduler.schemas import (
     BackendInterface,
-    DatasetIterT,
     RequestT,
     ResponseT,
     SchedulerState,
 )
 from guidellm.scheduler.strategies import SchedulingStrategy
 from guidellm.scheduler.worker_group import WorkerProcessGroup
-from guidellm.schemas import RequestInfo
+from guidellm.schemas import DatasetIterT, RequestInfo
 from guidellm.utils.singleton import ThreadSafeSingletonMixin
 
 __all__ = ["Scheduler", "prefetch_requests"]

@@ -23,9 +23,13 @@ from guidellm.scheduler import (
     ThroughputStrategy,
     WorkerProcessGroup,
 )
-from guidellm.scheduler.schemas import ConversationGraph, ConversationNode
 from guidellm.scheduler.worker_group import WorkerGroupState, _distribute_capacity
-from guidellm.schemas import RequestInfo, RequestTimings
+from guidellm.schemas import (
+    ConversationGraph,
+    ConversationNode,
+    RequestInfo,
+    RequestTimings,
+)
 from guidellm.schemas.scheduler import (
     MaxDurationConstraintArgs,
     MaxRequestsConstraintArgs,

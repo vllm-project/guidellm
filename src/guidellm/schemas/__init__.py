@@ -43,17 +43,39 @@ from guidellm.schemas.base import (
     VLLMSpeculativeDecodingMetrics,
     standard_model_config,
 )
+from guidellm.schemas.conversation import (
+    BranchDistribution,
+    ConversationEdge,
+    ConversationGraph,
+    ConversationNode,
+    ConversationT,
+    DatasetIterT,
+    HistoryContext,
+)
+from guidellm.schemas.conversation.generative import (
+    GenerativeConversationGraph,
+    GenerativeConversationNode,
+)
 
 __all__ = [
     "BaseModelT",
+    "BranchDistribution",
     "ConfidenceInterval",
+    "ConversationEdge",
+    "ConversationGraph",
+    "ConversationNode",
+    "ConversationT",
+    "DatasetIterT",
     "DistributionSummary",
     "ErroredT",
     "FunctionObjT",
     "GenerationRequest",
     "GenerationRequestArguments",
     "GenerationResponse",
+    "GenerativeConversationGraph",
+    "GenerativeConversationNode",
     "GenerativeRequestStats",
+    "HistoryContext",
     "IncompleteT",
     "PercentileIntervals",
     "Percentiles",

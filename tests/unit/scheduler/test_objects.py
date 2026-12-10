@@ -9,17 +9,32 @@ import pytest
 from pydantic import ValidationError
 from typing_extensions import TypeAliasType
 
+from guidellm import scheduler
 from guidellm.scheduler import (
     BackendInterface,
     BackendT,
-    ConversationT,
     RequestT,
     ResponseT,
     SchedulerProgress,
     SchedulerState,
     SchedulerUpdateAction,
 )
-from guidellm.schemas import RequestInfo, RequestTimings, StandardBaseModel
+from guidellm.schemas import (
+    ConversationT,
+    RequestInfo,
+    RequestTimings,
+    StandardBaseModel,
+)
+
+
+def test_scheduler_does_not_reexport_schema_owned_types():
+    """
+    The scheduler package must not proxy schema-owned conversation aliases.
+
+    ## WRITTEN BY AI ##
+    """
+    assert not hasattr(scheduler, "ConversationT")
+    assert not hasattr(scheduler, "DatasetIterT")
 
 
 def test_request_t():
