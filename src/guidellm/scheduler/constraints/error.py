@@ -126,7 +126,7 @@ class MaxErrorRateConstraint(PydanticConstraintInitializer):
         """
         self.current_index += 1
 
-        return cast("Constraint", self.model_copy())
+        return cast("Constraint", self.model_copy(update={"error_window": []}))
 
     def __call__(
         self, state: SchedulerState, request_info: RequestInfo | None
@@ -181,6 +181,7 @@ class MaxErrorRateConstraint(PydanticConstraintInitializer):
                 "exceeded": exceeded,
                 "stop_time": stop_time,
             },
+            progress=SchedulerProgress(stop_time=stop_time),
         )
 
 
