@@ -52,7 +52,11 @@ class GenerativeBenchmarkTimings(StandardBaseModel):
     """
 
     request_start: float | None = Field(
-        description="Timestamp when the first request was sent", default=None
+        description=(
+            "Timestamp when the first request was sent, or the scheduler start "
+            "if processing ended before any request was sent"
+        ),
+        default=None,
     )
     measure_start: float | None = Field(
         description="Timestamp when measurement period started", default=None
@@ -169,7 +173,15 @@ class GenerativeBenchmarkTimings(StandardBaseModel):
         :param config: Benchmark configuration with warmup/cooldown settings
         """
         # First update non terminal timestamps
-        self.request_start = scheduler_state.start_requests_time
+        # Once processing has ended, fall back to the scheduler start if no request
+        # was sent (e.g. max_duration expired before the first scheduled request of
+        # a low rate). The benchmark then compiles with zero requests instead of
+        # having no measurement window.
+        self.request_start = (
+            scheduler_state.start_time
+            if scheduler_state.end_processing_time is not None
+            else scheduler_state.start_requests_time
+        )
         self.last_update = self.current_update
         if (current_time := info.timings.last_reported) is not None:
             self.current_update = (

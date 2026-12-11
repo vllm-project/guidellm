@@ -76,7 +76,10 @@ class SchedulerMetrics(StandardBaseDict):
         description="Unix timestamp when the benchmark run started"
     )
     request_start_time: float = Field(
-        description="Unix timestamp when first request was made"
+        description=(
+            "Unix timestamp when first request was made, or the schedule start "
+            "if no request was made"
+        )
     )
     measure_start_time: float = Field(
         description="Unix timestamp when measurement period started"
