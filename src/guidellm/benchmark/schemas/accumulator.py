@@ -20,6 +20,8 @@ from typing import Literal
 from pydantic import Field
 
 from guidellm.benchmark.schemas.base import BenchmarkAccumulator, BenchmarkConfig
+from guidellm.benchmark.schemas.live import GenerativeLiveResponse
+from guidellm.logger import logger
 from guidellm.scheduler import SchedulerState
 from guidellm.schemas import (
     GenerationRequest,
@@ -700,7 +702,14 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
         :return: Compiled request statistics
         """
         stats = self.compile_stats(response, request, info, prefer_response_metrics)
+        self.record_stats(stats)
+        return stats
 
+    def record_stats(self, stats: GenerativeRequestStats) -> None:
+        """Store compiled statistics and apply the configured sampling policy.
+
+        :param stats: Precompiled statistics for the completed request
+        """
         current_index = len(self.requests_stats)
         self.requests_stats.append(stats)
 
@@ -731,8 +740,6 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             self.clear_stats_data(self.samples[replace_index])
             self.samples[replace_index] = current_index
 
-        return stats
-
     def clear_stats_data(self, stats: GenerativeRequestStats | int):
         if isinstance(stats, int):
             stats = self.requests_stats[stats]
@@ -744,6 +751,21 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
             stats.output_media = None
             stats.reasoning_output = None
             stats.tool_calls = None
+
+    @staticmethod
+    def extract_request(request: GenerationRequest) -> GenerationRequest:
+        """
+        Extract the primary GenerationRequest from a single or multi-turn input.
+
+        :param request: Single GenerationRequest or multi-turn request sequence
+        :return: Primary GenerationRequest instance
+        """
+        if isinstance(request, GenerationRequest):
+            return request
+
+        # Multi-turn request: extract first item
+        first_item = request[0]
+        return first_item[0] if isinstance(first_item, tuple) else first_item
 
     @classmethod
     def compile_stats(
@@ -762,16 +784,7 @@ class GenerativeRequestsAccumulator(StandardBaseModel):
         :param prefer_response_metrics: Whether to prefer metrics from response
         :return: Compiled generative request statistics
         """
-        # Extract the first request for arguments if multi-turn
-        first_request: GenerationRequest
-        if isinstance(request, GenerationRequest):
-            first_request = request
-        else:
-            # Multi-turn request: extract first item
-            first_item = request[0]
-            first_request = (
-                first_item[0] if isinstance(first_item, tuple) else first_item
-            )
+        first_request = cls.extract_request(request)
 
         if response is None:
             response = GenerationResponse(
@@ -855,13 +868,27 @@ class GenerativeBenchmarkAccumulator(
         self.errored.sample_size = self.config.sample_size
         self.incomplete.sample_size = self.config.sample_size
 
+    def is_live_response_update(self, info: RequestInfo) -> bool:
+        """
+        Return whether ``info`` represents a recorded terminal request eligible
+        for live response export.
+
+        :param info: Request execution information and timing
+        :return: True for completed, errored, or started-then-cancelled requests
+        """
+        return info.status in {"completed", "errored"} or (
+            info.status == "cancelled" and info.timings.resolve_start is not None
+        )
+
     def update_estimate(
         self,
         response: GenerationResponse | None,
         request: GenerationRequest,
         info: RequestInfo,
         scheduler_state: SchedulerState,
-    ):
+        *,
+        capture_live_response: bool = False,
+    ) -> GenerativeLiveResponse | None:
         """
         Update all benchmark metrics with a completed request.
 
@@ -874,6 +901,10 @@ class GenerativeBenchmarkAccumulator(
         :param request: Original generation request with input data
         :param info: Request execution information and timing
         :param scheduler_state: Current scheduler state for phase tracking
+        :param capture_live_response: Whether to build and return an isolated
+            :class:`GenerativeLiveResponse` for recorded terminal requests
+        :return: The live response for a terminal request when capture is enabled
+            and succeeds; otherwise None
         """
         self.timings.update_estimate(info, scheduler_state, self.config)
         duration = self.timings.duration
@@ -899,11 +930,37 @@ class GenerativeBenchmarkAccumulator(
         else:
             # Not a terminal status or cancelled before starting
             # Do not include in requests or metrics
-            return
+            return None
 
-        stats = requests_accumulator.update_estimate(
-            response, request, info, self.config.prefer_response_metrics
+        stats = requests_accumulator.compile_stats(
+            response,
+            request,
+            info,
+            self.config.prefer_response_metrics,
         )
+        # Sampling clears payload fields by assignment. Keep their references
+        # until accounting is complete, then isolate the payload for delivery.
+        live_stats = stats.model_copy() if capture_live_response else None
+        requests_accumulator.record_stats(stats)
         metrics_accumulator.update_estimate(stats, duration)
         self.total_metrics.update_estimate(stats, duration)
         self.scheduler_metrics.update_estimate(scheduler_state, stats)
+
+        if live_stats is None:
+            return None
+        try:
+            return GenerativeLiveResponse(
+                benchmark_id=self.config.id_,
+                run_id=self.config.run_id,
+                run_index=self.config.run_index,
+                stats=live_stats.model_copy(deep=True),
+                request=GenerativeRequestsAccumulator.extract_request(
+                    request
+                ).model_copy(deep=True),
+                response=response.model_copy(deep=True)
+                if response is not None
+                else None,
+            )
+        except Exception as err:  # noqa: BLE001
+            logger.warning("Could not capture live response: {}", type(err).__name__)
+            return None
