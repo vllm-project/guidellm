@@ -1,15 +1,28 @@
+"""
+Conversation DAG interchange shared by the data and scheduler subsystems.
+
+Defines the vocabulary for multi-turn and multi-agent workloads: nodes, edges,
+history-context semantics, and the iterable type a data loader produces. The
+definitions live in the schema layer so neither ``guidellm.data`` nor
+``guidellm.scheduler`` has to depend on the other to describe their shared
+contract.
+"""
+
 from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterable
-from typing import Generic, Literal, Self
+from typing import Generic, Literal, Self, TypeVar
 
 from pydantic import Field, computed_field, model_validator
 from typing_extensions import TypeAliasType
 
 from guidellm.schemas import RequestInfo, RequestSettings, StandardBaseModel
 
-from .types import RequestT
+# Local to this module: the aliases below are structural, so the parameter only
+# stands for "some request type". The scheduler keeps its own ``RequestT`` in
+# ``guidellm.scheduler.schemas.types`` unchanged.
+RequestT = TypeVar("RequestT")
 
 __all__ = [
     "BranchDistribution",
@@ -272,7 +285,7 @@ ConversationT = TypeAliasType(
 )
 """A conversation graph of requests for multi-turn / multi-agent workloads."""
 
-# NOTE: This is the interface between data and scheduler.
+# The output contract between the data loader and the scheduler.
 DatasetIterT = TypeAliasType(
     "DatasetIterT",
     Iterable[ConversationGraph[RequestT]],

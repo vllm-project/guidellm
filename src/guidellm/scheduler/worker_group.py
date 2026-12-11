@@ -31,8 +31,6 @@ from guidellm.scheduler.dag import DAGExecutionState
 from guidellm.scheduler.loop_lag import LoopLagHistograms
 from guidellm.scheduler.schemas import (
     BackendInterface,
-    ConversationT,
-    DatasetIterT,
     RequestT,
     ResponseT,
     SchedulerState,
@@ -40,7 +38,7 @@ from guidellm.scheduler.schemas import (
 )
 from guidellm.scheduler.strategies import SchedulingStrategy
 from guidellm.scheduler.worker import WorkerProcess
-from guidellm.schemas import RequestInfo
+from guidellm.schemas import ConversationT, DatasetIterT, RequestInfo
 from guidellm.settings import settings
 from guidellm.utils.messaging import (
     InterProcessMessaging,

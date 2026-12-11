@@ -386,6 +386,18 @@ allowed_importers = [
     "guidellm.entrypoints",
 ]
 
+[[tool.importlinter.contracts]]
+name = "Data must not depend on the scheduler"
+type = "forbidden"
+source_modules = [
+  "guidellm.data",
+  "guidellm.data.**",
+]
+forbidden_modules = [
+  "guidellm.scheduler",
+  "guidellm.scheduler.**",
+]
+
 
 [tool.pytest.ini_options]
 addopts = '-s -vvv --cache-clear'

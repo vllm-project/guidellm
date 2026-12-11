@@ -20,8 +20,12 @@ from guidellm.scheduler import (
     SynchronousStrategy,
 )
 from guidellm.scheduler.scheduler import prefetch_requests
-from guidellm.scheduler.schemas import ConversationGraph, ConversationNode
-from guidellm.schemas import RequestInfo, RequestSettings
+from guidellm.schemas import (
+    ConversationGraph,
+    ConversationNode,
+    RequestInfo,
+    RequestSettings,
+)
 from guidellm.schemas.scheduler import (
     MaxDurationConstraintArgs,
     MaxRequestsConstraintArgs,

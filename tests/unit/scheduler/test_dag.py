@@ -9,12 +9,13 @@ import time
 import pytest
 
 from guidellm.scheduler.dag import DAGExecutionState
-from guidellm.scheduler.schemas import (
+from guidellm.schemas import (
     ConversationEdge,
     ConversationGraph,
     ConversationNode,
+    RequestInfo,
+    RequestSettings,
 )
-from guidellm.schemas import RequestInfo, RequestSettings
 
 
 def _make_node(

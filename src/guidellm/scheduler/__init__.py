@@ -31,8 +31,6 @@ from .scheduler import Scheduler, prefetch_requests
 from .schemas import (
     BackendInterface,
     BackendT,
-    ConversationT,
-    DatasetIterT,
     HistoryT,
     RequestDataT,
     RequestT,
@@ -65,8 +63,6 @@ __all__ = [
     "Constraint",
     "ConstraintInitializer",
     "ConstraintsInitializerFactory",
-    "ConversationT",
-    "DatasetIterT",
     "Environment",
     "HistoryT",
     "MaxDurationConstraint",

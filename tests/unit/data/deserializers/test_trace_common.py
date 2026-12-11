@@ -34,7 +34,7 @@ from guidellm.data.schemas.conversation_graph_data import (
     ConversationGraphData,
     ConversationTurnData,
 )
-from guidellm.scheduler.schemas.conversation_graph import GenerativeConversationGraph
+from guidellm.schemas.conversation.generative import GenerativeConversationGraph
 from guidellm.schemas.data import FileDataArgs, MinimalTraceFormatArgs, TraceDataArgs
 from guidellm.schemas.data.finalizers import GenerativeRequestFinalizerArgs
 from tests.unit.data.deserializers.trace_test_utils import trace_file_source
