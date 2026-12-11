@@ -468,6 +468,23 @@ class TestTraceSessionTimingMaxConcurrentSessions:
         assert _relative_timestamps(sessions[2]) == pytest.approx([0.0])
         assert _relative_timestamps(sessions[3]) == pytest.approx([0.5])
 
+    @pytest.mark.regression
+    def test_instantaneous_session_does_not_release_occupied_lane(self):
+        """Keep an occupied lane reserved across an instantaneous arrival.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps_and_durations([0.0], [10.0])
+        instantaneous = _graph_with_timestamps([1.0])
+        last = _graph_with_timestamps_and_durations([2.0], [2.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=1)
+        for session in (first, instantaneous, last):
+            timing.apply(session)
+
+        assert _relative_timestamps(first) == [0.0]
+        assert _relative_timestamps(instantaneous) == [1.0]
+        assert _relative_timestamps(last) == [10.0]
+
     @pytest.mark.smoke
     def test_staggers_single_turn_sessions_by_recorded_duration(self):
         """Equal start times with duration occupy lanes until api_time elapses.
