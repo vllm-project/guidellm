@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any, Generic, TypeVar
 
 from pydantic import Field
@@ -164,6 +165,25 @@ class BenchmarkAccumulator(StandardBaseDict, ABC, Generic[RequestT, ResponseT]):
         :param scheduler_state: Current scheduler state with queue and concurrency info
         """
         ...
+
+    def set_output_token_counter(
+        self, count_tokens: Callable[[list[str]], list[int]]
+    ) -> None:
+        """
+        Enable counting output tokens for responses that arrive without usage.
+
+        Accumulators without output tokens keep the default, which does nothing.
+
+        :param count_tokens: Returns the token count of a text
+        """
+
+    def count_missing_output_tokens(self) -> None:
+        """
+        Count output tokens kept for responses that arrived without usage.
+
+        Called once after a benchmark's requests finish and before it is compiled.
+        Accumulators without output tokens keep the default, which does nothing.
+        """
 
 
 class Benchmark(StandardBaseDict, ABC, Generic[BenchmarkAccumulatorT]):
