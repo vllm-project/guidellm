@@ -302,8 +302,8 @@ def _warning_from_comparisons(
     """
     Build one warning from every comparison that made the check tree pass.
 
-    The message lists every passing comparison in configuration order. The
-    machine-readable fields come from the first passing comparison.
+    The message lists every contributing comparison in configuration order. The
+    machine-readable fields come from the first contributing comparison.
 
     :param rule: Rule that fired
     :param leaves: Passing comparisons in configuration order
