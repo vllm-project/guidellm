@@ -48,6 +48,7 @@ from guidellm.schemas.data.preprocessors import (
     ToolCallingMessageExtractorArgs,
     TurnPivotArgs,
 )
+from guidellm.schemas.data.protocols import InfiniteDataset
 from guidellm.schemas.data.tokenizers import HuggingFaceTokenizerArgs
 
 __all__ = [
@@ -71,6 +72,7 @@ __all__ = [
     "InMemoryDictDataArgs",
     "InMemoryDictListDataArgs",
     "InMemoryItemListDataArgs",
+    "InfiniteDataset",
     "MediaEncoderArgs",
     "MinimalTraceFormatArgs",
     "MooncakeTraceFormatArgs",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
-from typing import Any, Protocol, TypeVar, runtime_checkable
+from typing import Any, TypeVar
 
 import numpy as np
 import torch
@@ -18,6 +18,7 @@ from guidellm.data.preprocessors import (
 )
 from guidellm.data.schemas import DatasetType
 from guidellm.logger import logger
+from guidellm.schemas.data import InfiniteDataset
 from guidellm.schemas.data.loaders import TorchDataLoaderArgs
 from guidellm.utils.mixins import InfoMixin
 from guidellm.utils.random import derive_seed
@@ -27,16 +28,6 @@ __all__ = ["DatasetsIterator", "TorchDataLoader"]
 
 def _collate_first(batch: list) -> Any:
     return batch[0]
-
-
-@runtime_checkable
-class _InfiniteDataset(Protocol):
-    """Dataset that can report whether its iteration ends."""
-
-    def is_infinite(self) -> bool:
-        """
-        :return: ``True`` when iteration does not stop on its own
-        """
 
 
 def datasets_are_infinite(datasets: list[object], samples: int) -> bool:
@@ -53,7 +44,7 @@ def datasets_are_infinite(datasets: list[object], samples: int) -> bool:
     if samples > 0:
         return False
     return bool(datasets) and all(
-        isinstance(item, _InfiniteDataset) and item.is_infinite() for item in datasets
+        isinstance(item, InfiniteDataset) and item.is_infinite() for item in datasets
     )
 
 
