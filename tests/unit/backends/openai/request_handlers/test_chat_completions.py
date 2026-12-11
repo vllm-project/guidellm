@@ -1146,6 +1146,45 @@ class TestChatCompletionsRequestHandler:
         assert result.output_metrics.mixed_content_tool_tokens is None
         assert result.output_metrics.tool_call_count == 1
 
+    @pytest.mark.regression
+    def test_non_streaming_tool_calls_empty_content_is_tool_only(
+        self, valid_instances, generation_request
+    ):
+        """
+        vLLM answers a forced tool call (tool_choice "required" or a named tool)
+        with content "" instead of null. The turn has no natural language, so it
+        is a tool-only turn, as it is when the same reply is streamed.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        arguments = instance.format(generation_request)
+
+        response = {
+            "choices": [
+                {
+                    "message": {
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "fn", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 8},
+        }
+
+        result = instance.compile_non_streaming(generation_request, arguments, response)
+
+        assert result.output_metrics.tool_call_tokens == 8
+        assert result.output_metrics.mixed_content_tool_tokens is None
+        assert result.output_metrics.tool_call_count == 1
+
     @pytest.mark.sanity
     def test_non_streaming_tool_calls_content_preferred(
         self, valid_instances, generation_request
