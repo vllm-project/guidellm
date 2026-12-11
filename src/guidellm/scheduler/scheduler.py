@@ -12,7 +12,7 @@ from __future__ import annotations
 import threading
 from collections.abc import AsyncIterator, Callable
 from itertools import chain
-from typing import Generic, Literal, Protocol, runtime_checkable
+from typing import Generic, Literal
 
 from guidellm.scheduler.constraints import (
     Constraint,
@@ -28,19 +28,10 @@ from guidellm.scheduler.schemas import (
 from guidellm.scheduler.strategies import SchedulingStrategy
 from guidellm.scheduler.worker_group import WorkerProcessGroup
 from guidellm.schemas import DatasetIterT, RequestInfo
+from guidellm.schemas.data import InfiniteDataset
 from guidellm.utils.singleton import ThreadSafeSingletonMixin
 
 __all__ = ["Scheduler", "prefetch_requests"]
-
-
-@runtime_checkable
-class InfiniteDataset(Protocol):
-    """Iterable that can report whether iteration ends."""
-
-    def is_infinite(self) -> bool:
-        """
-        :return: ``True`` when iteration does not stop on its own
-        """
 
 
 def prefetch_requests(
