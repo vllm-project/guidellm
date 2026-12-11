@@ -27,6 +27,7 @@ let
           (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
           (_final: prev: {
             guidellm = prev.guidellm.overrideAttrs (old: {
+              outputs = [ "out" "dist" ];
               # setup.py probes Git and uses its existing fallback without a .git directory.
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools;
               meta = (old.meta or { }) // {
@@ -51,6 +52,7 @@ in
     # Preserve library outputs for the uv-managed development environment.
     passthru = (old.passthru or { }) // {
       inherit runtimeLibraries;
+      dist = pythonSet.guidellm.dist;
     };
 
     # Make runtime programs available without relying on the caller's PATH.
