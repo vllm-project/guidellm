@@ -28,6 +28,8 @@ let
           (_final: prev: {
             guidellm = prev.guidellm.overrideAttrs (old: {
               outputs = [ "out" "dist" ];
+              # Build an sdist alongside the wheel already requested by the build hook.
+              uvBuildFlags = (old.uvBuildFlags or [ ]) ++ [ "--sdist" ];
               # setup.py probes Git and uses its existing fallback without a .git directory.
               nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools;
               meta = (old.meta or { }) // {
