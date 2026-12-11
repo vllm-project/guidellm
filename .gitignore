@@ -242,3 +242,9 @@ yarn-error.log*
 
 # e2e tests
 bin/
+
+## Nix
+
+# nix
+result
+result-*
