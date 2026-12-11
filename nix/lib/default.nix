@@ -7,7 +7,7 @@ rec {
   # Create a packaged version of GuideLLM for a specific Python interpreter
   mkGuidellm =
     { pkgs, python }:
-    import ../package.nix {
+    import ../packages/guidellm.nix {
       inherit
         inputs
         pkgs
