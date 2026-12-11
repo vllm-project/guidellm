@@ -1,0 +1,31 @@
+{ pkgs, perSystem }:
+let
+  nativeLibraries = pkgs.lib.makeLibraryPath perSystem.self.default.runtimeLibraries;
+in
+pkgs.mkShell {
+  inputsFrom = [ perSystem.self.default ];
+
+  packages = [
+    pkgs.uv
+    pkgs.nodejs
+  ];
+
+  env = {
+    # Uncomment these lines to use the nix provided Python interpreter in UV.
+    # UV_PYTHON = pkgs.python313.interpreter;
+    # UV_PYTHON_DOWNLOADS = "never";
+    # tox-uv otherwise prefers the UV wheel bundled with its Python package.
+    TOX_UV_PATH = "${pkgs.uv}/bin/uv";
+  };
+
+  shellHook = ''
+    unset PYTHONPATH
+  ''
+  # Patch in library paths for runtime libraries (mainly ffmpeg)
+  + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+    export LD_LIBRARY_PATH="${nativeLibraries}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  ''
+  + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''
+    export DYLD_LIBRARY_PATH="${nativeLibraries}''${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+  '';
+}

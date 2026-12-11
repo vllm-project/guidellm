@@ -242,3 +242,12 @@ yarn-error.log*
 
 # e2e tests
 bin/
+
+## Nix
+
+# Allow nix's lib dir
+!/nix/lib/
+
+# nix builds
+result
+result-*
