@@ -7,6 +7,8 @@ hard-coded.
 
 from __future__ import annotations
 
+import operator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +28,15 @@ from guidellm.schemas.benchmark.warnings import (
 )
 
 __all__ = ["BenchmarkWarningAnalyzer"]
+
+_COMPARISON_OPERATORS: dict[WarningOperator, Callable[[float, float], bool]] = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "gt": operator.gt,
+    "ge": operator.ge,
+    "lt": operator.lt,
+    "le": operator.le,
+}
 
 
 class BenchmarkWarningAnalyzer:
@@ -224,17 +235,7 @@ def _compare(
     :param right: Configured target
     :return: Whether the comparison passes
     """
-    if comparison_operator == "eq":
-        return left == right
-    if comparison_operator == "ne":
-        return left != right
-    if comparison_operator == "gt":
-        return left > right
-    if comparison_operator == "ge":
-        return left >= right
-    if comparison_operator == "lt":
-        return left < right
-    return left <= right
+    return _COMPARISON_OPERATORS[comparison_operator](left, right)
 
 
 def _try_comparison(

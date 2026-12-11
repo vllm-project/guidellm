@@ -71,44 +71,52 @@ A path that is not on the compiled schemas is logged and printed with the other 
 A trace run can warn when the dataset was not fully loaded, and stay quiet for every other strategy type:
 
 ```yaml
-- code: dataset_incomplete
-  metric:
-    name: dataset_incomplete
-  operator: eq
-  target: 1
-  when:
-    name: strategy_type
-    value: trace
-  note: The trace dataset was not fully loaded.
+spec:
+  metrics:
+    kind: generative
+    warnings:
+      - code: dataset_incomplete
+        metric:
+          name: dataset_incomplete
+        operator: eq
+        target: 1
+        when:
+          name: strategy_type
+          value: trace
+        note: The trace dataset was not fully loaded.
 ```
 
 A rule can combine comparisons. This one warns when dataset generation is slow and either root dispatch statistic is high, and runs only on trace replay:
 
 ```yaml
-- code: trace_generation_delay_root_late
-  checks:
-    match: all
-    checks:
-      - metric:
-          name: generation_delay
-        relative_to:
-          name: time_to_first_token_ms.total
-          scale: 0.001
-        target: 0.01
-      - match: any
+spec:
+  metrics:
+    kind: generative
+    warnings:
+      - code: trace_generation_delay_root_late
         checks:
-          - metric:
-              name: root_dispatch_delay
-              statistic: mean
-            target: 0.25
-          - metric:
-              name: root_dispatch_delay
-              statistic: p95
-            target: 0.75
-  when:
-    name: strategy_type
-    value: trace
-  note: Late first turns coincide with slow dataset generation.
+          match: all
+          checks:
+            - metric:
+                name: generation_delay
+              relative_to:
+                name: time_to_first_token_ms.total
+                scale: 0.001
+              target: 0.01
+            - match: any
+              checks:
+                - metric:
+                    name: root_dispatch_delay
+                    statistic: mean
+                  target: 0.25
+                - metric:
+                    name: root_dispatch_delay
+                    statistic: p95
+                  target: 0.75
+        when:
+          name: strategy_type
+          value: trace
+        note: Late first turns coincide with slow dataset generation.
 ```
 
 ## Scenario file
