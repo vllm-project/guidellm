@@ -4,17 +4,23 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from guidellm.schemas.base.base import StandardBaseModel
+from guidellm.schemas.base.base import StandardBaseModel, standard_model_config
 
 __all__ = [
     "MetricRef",
+    "WarningCheckComparison",
+    "WarningCheckGroup",
+    "WarningCheckNode",
     "WarningCondition",
+    "WarningOperator",
     "WarningRuleArgs",
 ]
 
 WarningStatistic = Literal["mean", "max", "p95", "sum"]
+WarningCheckMatch = Literal["all", "any"]
+WarningOperator = Literal["eq", "ne", "gt", "ge", "lt", "le"]
 
 
 class MetricRef(StandardBaseModel):
@@ -51,31 +57,87 @@ class MetricRef(StandardBaseModel):
 
 
 class WarningCondition(StandardBaseModel):
-    """Require a compiled metric path to equal a value before the rule runs.
+    """Require a compiled metric path to match a value before the rule runs.
 
     The path is the same dotted path as a metric reference. The comparison is
     the value itself, not a distribution statistic, so it can match text such
-    as a strategy type.
+    as a strategy type. ``operator`` is ``eq`` (the default) or ``ne``.
     """
 
-    name: str = Field(description="Dotted path that must equal the configured value")
-    equals: str | float | int | bool = Field(
-        description="Value the path must equal for the rule to run",
+    model_config = standard_model_config(extra="forbid")
+
+    name: str = Field(description="Dotted path compared to the configured value")
+    operator: Literal["eq", "ne"] = Field(
+        default="eq",
+        exclude_if=lambda value: value == "eq",
+        description="Whether the path must equal or not equal the value",
+    )
+    value: str | float | int | bool = Field(
+        description="Value the path is compared with for the rule to run",
     )
 
 
-class WarningRuleArgs(StandardBaseModel):
-    """Compare a metric, or its ratio to a second metric, with a threshold.
+class WarningCheckComparison(StandardBaseModel):
+    """One metric compared with an optional baseline and a target."""
 
-    When ``relative_to`` is set, the observed value is ``metric / relative_to``
-    and ``threshold`` is a fraction of that second metric. Otherwise the
-    observed value is the metric itself and ``threshold`` is in that metric's
-    units, seconds for the built-in metrics.
+    model_config = standard_model_config(extra="forbid")
+
+    metric: MetricRef = Field(description="Metric the comparison reads")
+    relative_to: MetricRef | None = Field(
+        default=None,
+        description=(
+            "When set, the comparison uses metric / relative_to instead of the "
+            "metric alone"
+        ),
+    )
+    operator: WarningOperator = Field(
+        default="gt",
+        exclude_if=lambda value: value == "gt",
+        description=(
+            "How the observed value is compared with the target: eq, ne, "
+            "gt, ge, lt, or le. Compares the resolved number, so a boolean "
+            "metric is 1.0 or 0.0."
+        ),
+    )
+    target: float = Field(
+        description=(
+            "Comparison passes when the operator holds between the observed "
+            "value and this number. A ratio when relative_to is set, otherwise "
+            "the metric's own units."
+        ),
+    )
+
+
+class WarningCheckGroup(StandardBaseModel):
+    """Combine child checks with ``all`` or ``any``."""
+
+    model_config = standard_model_config(extra="forbid")
+
+    match: WarningCheckMatch = Field(
+        default="all",
+        description="Whether every child check must pass, or any one child",
+    )
+    checks: list[WarningCheckNode] = Field(
+        min_length=1,
+        description="Nested comparisons or groups",
+    )
+
+
+WarningCheckNode = WarningCheckComparison | WarningCheckGroup
+WarningCheckGroup.model_rebuild()
+
+
+class WarningRuleArgs(StandardBaseModel):
+    """Post-benchmark warning defined by a tree of metric comparisons.
+
+    Set ``checks`` to a comparison or a group. Alternatively set ``metric``,
+    ``operator`` (default ``gt``), and ``target`` (and optional
+    ``relative_to``) at the top level for a single comparison.
     """
 
     enabled: bool = Field(
         default=True,
-        description="Whether this rule is reported when its threshold is exceeded",
+        description="Whether this rule is reported when its comparison passes",
     )
     code: str = Field(
         description=(
@@ -84,20 +146,27 @@ class WarningRuleArgs(StandardBaseModel):
             "have to match the metric name."
         ),
     )
-    metric: MetricRef = Field(description="Metric the rule reads")
+    metric: MetricRef | None = Field(
+        default=None,
+        description="Top-level metric when ``checks`` is omitted",
+    )
     relative_to: MetricRef | None = Field(
         default=None,
-        description=(
-            "When set, the rule compares metric / relative_to instead of the "
-            "metric alone"
-        ),
+        description="Top-level baseline when ``checks`` is omitted",
     )
-    threshold: float = Field(
-        ge=0,
-        description=(
-            "Warn when the observed value is greater than this. A ratio when "
-            "relative_to is set, otherwise the metric's own units."
-        ),
+    operator: WarningOperator | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None or value == "gt",
+        description="Top-level comparison operator when ``checks`` is omitted",
+    )
+    target: float | None = Field(
+        default=None,
+        description="Top-level target when ``checks`` is omitted",
+    )
+    checks: WarningCheckNode | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Comparison or group that defines when the rule fires",
     )
     note: str = Field(
         default="",
@@ -109,15 +178,51 @@ class WarningRuleArgs(StandardBaseModel):
     when: WarningCondition | None = Field(
         default=None,
         description=(
-            "When set, the rule runs only if this path equals the given value"
+            "When set, the rule runs only if this path matches the given value"
         ),
     )
+
+    @model_validator(mode="after")
+    def _validate_checks_or_shorthand(self) -> WarningRuleArgs:
+        has_shorthand = any(
+            value is not None
+            for value in (self.metric, self.relative_to, self.operator, self.target)
+        )
+        if self.checks is not None:
+            if has_shorthand:
+                raise ValueError(
+                    "Set checks or top-level metric/operator/target, not both"
+                )
+            return self
+        if self.metric is None or self.target is None:
+            raise ValueError("metric and target are required when checks is omitted")
+        return self
+
+    def effective_checks(self) -> WarningCheckNode | None:
+        """
+        Return the check tree the analyzer should evaluate.
+
+        :return: The explicit ``checks`` tree, or a comparison built from the
+            top-level shorthand. None when neither form is set, which only
+            happens for an instance built without validation.
+        """
+        if self.checks is not None:
+            return self.checks
+        if self.metric is None or self.target is None:
+            return None
+        return WarningCheckComparison(
+            metric=self.metric,
+            relative_to=self.relative_to,
+            operator=self.operator or "gt",
+            target=self.target,
+        )
 
 
 def default_warning_rules() -> list[WarningRuleArgs]:
     """
     :return: Generation delay and worker loop lag as fractions of time to
-        first token, late first turns measured in seconds, an incomplete
+        first token, a trace-only attribution of late first turns to data
+        generation, late first turns measured in seconds, an incomplete
         dataset for trace replay, and errored requests as a fraction of all
         requests
     """
@@ -130,10 +235,51 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 statistic="mean",
                 scale=0.001,
             ),
-            threshold=0.01,
+            target=0.01,
+            when=WarningCondition(name="strategy_type", operator="ne", value="trace"),
             note=(
                 "This means that the benchmark was likely bottlenecked by the "
                 "data generation. See the troubleshooting guide for more information."
+            ),
+        ),
+        WarningRuleArgs(
+            code="trace_generation_delay_root_late",
+            when=WarningCondition(name="strategy_type", value="trace"),
+            checks=WarningCheckGroup(
+                match="all",
+                checks=[
+                    WarningCheckComparison(
+                        metric=MetricRef(name="generation_delay", statistic="mean"),
+                        relative_to=MetricRef(
+                            name="time_to_first_token_ms.total",
+                            statistic="mean",
+                            scale=0.001,
+                        ),
+                        target=0.01,
+                    ),
+                    WarningCheckGroup(
+                        match="any",
+                        checks=[
+                            WarningCheckComparison(
+                                metric=MetricRef(
+                                    name="root_dispatch_delay", statistic="mean"
+                                ),
+                                target=0.25,
+                            ),
+                            WarningCheckComparison(
+                                metric=MetricRef(
+                                    name="root_dispatch_delay", statistic="p95"
+                                ),
+                                target=0.75,
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            note=(
+                "Late first turns coincide with slow dataset generation, so "
+                "root dispatch delay is likely due to data loading. See the "
+                "troubleshooting guide for more information."
             ),
         ),
         WarningRuleArgs(
@@ -144,25 +290,27 @@ def default_warning_rules() -> list[WarningRuleArgs]:
                 statistic="mean",
                 scale=0.001,
             ),
-            threshold=0.1,
+            target=0.1,
             note=(
                 "This means that GuideLLM's worker event loops ran late, which "
                 "may overstate time to first token."
             ),
         ),
         WarningRuleArgs(
-            code="root_late_p95",
-            metric=MetricRef(name="root_dispatch_delay", statistic="p95"),
-            threshold=0.75,
-            note=(
-                "This means that some conversations were loaded late. See "
-                "the troubleshooting guide for more information."
+            code="root_late",
+            checks=WarningCheckGroup(
+                match="any",
+                checks=[
+                    WarningCheckComparison(
+                        metric=MetricRef(name="root_dispatch_delay", statistic="mean"),
+                        target=0.25,
+                    ),
+                    WarningCheckComparison(
+                        metric=MetricRef(name="root_dispatch_delay", statistic="p95"),
+                        target=0.75,
+                    ),
+                ],
             ),
-        ),
-        WarningRuleArgs(
-            code="root_late_mean",
-            metric=MetricRef(name="root_dispatch_delay", statistic="mean"),
-            threshold=0.25,
             note=(
                 "This means that conversations were loaded late. See the "
                 "troubleshooting guide for more information."
@@ -171,19 +319,21 @@ def default_warning_rules() -> list[WarningRuleArgs]:
         WarningRuleArgs(
             code="dataset_incomplete",
             metric=MetricRef(name="dataset_incomplete"),
-            threshold=0,
-            when=WarningCondition(name="strategy_type", equals="trace"),
+            operator="eq",
+            target=1,
+            when=WarningCondition(name="strategy_type", value="trace"),
             note=(
                 "The trace dataset was not fully loaded. This could result in "
-                "late arrivals of trace conversations. See the troubleshooting "
-                "guide for more information."
+                "late arrivals of trace conversations if you didn't limit the "
+                "trace session concurrency. See the troubleshooting guide for "
+                "more information."
             ),
         ),
         WarningRuleArgs(
             code="error_rate",
             metric=MetricRef(name="request_totals.errored"),
             relative_to=MetricRef(name="request_totals.total"),
-            threshold=0.05,
+            target=0.05,
             note=(
                 "The latency tables cover only successful requests, while the "
                 "throughput table counts errored requests too. Check the "

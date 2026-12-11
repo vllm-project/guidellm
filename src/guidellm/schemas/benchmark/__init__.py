@@ -52,6 +52,7 @@ from guidellm.schemas.benchmark.transient import TransientPhaseConfig
 from guidellm.schemas.benchmark.warnings import (
     MetricRef,
     WarningCondition,
+    WarningOperator,
     WarningRuleArgs,
 )
 
@@ -93,6 +94,7 @@ __all__ = [
     "UsersProfileArgs",
     "VLLMServerInfoCollectorArgs",
     "WarningCondition",
+    "WarningOperator",
     "WarningRuleArgs",
     "YAMLBenchmarkOutputArgs",
     "args_model_config",
