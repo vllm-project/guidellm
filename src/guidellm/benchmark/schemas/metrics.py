@@ -257,6 +257,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeMetricsSummary | None:
         """
         Compile metrics summary from request statistics for a specific property.
@@ -265,6 +267,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete or cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled metrics summary or None if no data available
         """
         successful_metrics = cls.extract_property_metrics_for_summary(
@@ -281,6 +285,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
             successful=successful_metrics,
             incomplete=incomplete_metrics,
             errored=errored_metrics,
+            start_time=start_time,
+            end_time=end_time,
         )
 
     @classmethod
@@ -289,6 +295,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
         successful: list[TimedMetricTypeAlias],
         incomplete: list[TimedMetricTypeAlias],
         errored: list[TimedMetricTypeAlias],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeMetricsSummary | None:
         """
         Compile metrics summary from timed metric tuples.
@@ -296,6 +304,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
         :param successful: Timed metrics from successful requests
         :param incomplete: Timed metrics from incomplete requests
         :param errored: Timed metrics from errored requests
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled metrics summary or None if no data available
         """
 
@@ -352,6 +362,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
                 successful=rate_lists["successful"],
                 incomplete=rate_lists["incomplete"],
                 errored=rate_lists["errored"],
+                start_time=start_time,
+                end_time=end_time,
             )
 
             concurrency_lists: dict[StatusTypes, list[tuple[float, float, float]]] = {
@@ -373,6 +385,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
                     successful=concurrency_lists["successful"],
                     incomplete=concurrency_lists["incomplete"],
                     errored=concurrency_lists["errored"],
+                    start_time=start_time,
+                    end_time=end_time,
                 )
             )
 
@@ -417,14 +431,25 @@ class GenerativeMetricsSummary(StandardBaseDict):
 
         # Calculate total distributions if both input and output have data
         if input_value_dist is not None and output_value_dist is not None:
+            # One total per request (input + output), not the input and output
+            # values pooled into one distribution
+            total_value_lists: dict[StatusTypes, list[float]] = {
+                status: [
+                    float(metric[_TIMED_METRIC_INPUT_VALUE_INDEX] or 0.0)
+                    + float(metric[_TIMED_METRIC_OUTPUT_VALUE_INDEX] or 0.0)
+                    for metric in metrics
+                    if metric is not None
+                    and (
+                        metric[_TIMED_METRIC_INPUT_VALUE_INDEX] is not None
+                        or metric[_TIMED_METRIC_OUTPUT_VALUE_INDEX] is not None
+                    )
+                ]
+                for status, metrics in metrics_by_status.items()
+            }
             total_value_dist = StatusDistributionSummary.from_values(
-                successful=(
-                    input_value_lists["successful"] + output_value_lists["successful"]
-                ),
-                incomplete=(
-                    input_value_lists["incomplete"] + output_value_lists["incomplete"]
-                ),
-                errored=input_value_lists["errored"] + output_value_lists["errored"],
+                successful=total_value_lists["successful"],
+                incomplete=total_value_lists["incomplete"],
+                errored=total_value_lists["errored"],
             )
             total_rate_dist = StatusDistributionSummary.rate_distribution_from_timings(
                 successful=(
@@ -434,6 +459,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
                     input_rate_lists["incomplete"] + output_rate_lists["incomplete"]
                 ),
                 errored=input_rate_lists["errored"] + output_rate_lists["errored"],
+                start_time=start_time,
+                end_time=end_time,
             )
             total_concurrency_dist = (
                 StatusDistributionSummary.concurrency_distribution_from_timings(
@@ -449,6 +476,8 @@ class GenerativeMetricsSummary(StandardBaseDict):
                         input_concurrency_lists["errored"]
                         + output_concurrency_lists["errored"]
                     ),
+                    start_time=start_time,
+                    end_time=end_time,
                 )
             )
         else:
@@ -523,6 +552,8 @@ class GenerativeTextMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeTextMetricsSummary:
         """
         Compile text metrics summary from request statistics.
@@ -530,6 +561,8 @@ class GenerativeTextMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete/cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled text metrics summary
         """
         return GenerativeTextMetricsSummary(
@@ -538,18 +571,24 @@ class GenerativeTextMetricsSummary(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             words=GenerativeMetricsSummary.compile(
                 property_name="text_words",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             characters=GenerativeMetricsSummary.compile(
                 property_name="text_characters",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
         )
 
@@ -581,6 +620,8 @@ class GenerativeImageMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeImageMetricsSummary:
         """
         Compile image metrics summary from request statistics.
@@ -588,6 +629,8 @@ class GenerativeImageMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete/cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled image metrics summary
         """
         return GenerativeImageMetricsSummary(
@@ -596,24 +639,32 @@ class GenerativeImageMetricsSummary(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             images=GenerativeMetricsSummary.compile(
                 property_name="image_count",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             pixels=GenerativeMetricsSummary.compile(
                 property_name="image_pixels",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             bytes=GenerativeMetricsSummary.compile(
                 property_name="image_bytes",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
         )
 
@@ -645,6 +696,8 @@ class GenerativeVideoMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeVideoMetricsSummary:
         """
         Compile video metrics summary from request statistics.
@@ -652,6 +705,8 @@ class GenerativeVideoMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete/cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled video metrics summary
         """
         return GenerativeVideoMetricsSummary(
@@ -660,24 +715,32 @@ class GenerativeVideoMetricsSummary(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             frames=GenerativeMetricsSummary.compile(
                 property_name="video_frames",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             seconds=GenerativeMetricsSummary.compile(
                 property_name="video_seconds",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             bytes=GenerativeMetricsSummary.compile(
                 property_name="video_bytes",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
         )
 
@@ -735,6 +798,8 @@ class GenerativeAudioMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeAudioMetricsSummary:
         """
         Compile audio metrics summary from request statistics.
@@ -742,6 +807,8 @@ class GenerativeAudioMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete/cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled audio metrics summary
         """
         return GenerativeAudioMetricsSummary(
@@ -750,48 +817,64 @@ class GenerativeAudioMetricsSummary(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             samples=GenerativeMetricsSummary.compile(
                 property_name="audio_samples",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             seconds=GenerativeMetricsSummary.compile(
                 property_name="audio_seconds",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             bytes=GenerativeMetricsSummary.compile(
                 property_name="audio_bytes",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             ttfp_ms=GenerativeMetricsSummary.compile(
                 property_name="audio_ttfp_ms",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             rtf=GenerativeMetricsSummary.compile(
                 property_name="audio_rtf",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             underrun_seconds=GenerativeMetricsSummary.compile(
                 property_name="audio_underrun_seconds",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             continuity_ok_rate=GenerativeMetricsSummary.compile(
                 property_name="audio_continuity_ok",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
         )
 
@@ -827,6 +910,8 @@ class GenerativeToolCallMetricsSummary(StandardBaseDict):
         successful: list[GenerativeRequestStats],
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeToolCallMetricsSummary:
         """
         Compile tool call metrics summary from request statistics.
@@ -834,6 +919,8 @@ class GenerativeToolCallMetricsSummary(StandardBaseDict):
         :param successful: Successfully completed request statistics
         :param incomplete: Incomplete/cancelled request statistics
         :param errored: Failed request statistics
+        :param start_time: Start of the measurement window for rates and concurrency
+        :param end_time: End of the measurement window for rates and concurrency
         :return: Compiled tool call metrics summary
         """
         return GenerativeToolCallMetricsSummary(
@@ -842,18 +929,24 @@ class GenerativeToolCallMetricsSummary(StandardBaseDict):
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             mixed_tokens=GenerativeMetricsSummary.compile(
                 property_name="mixed_content_tool_tokens",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             count=GenerativeMetricsSummary.compile(
                 property_name="tool_call_count",
                 successful=successful,
                 incomplete=incomplete,
                 errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
         )
 
@@ -1428,6 +1521,8 @@ class GenerativeMetrics(StandardBaseDict):
         incomplete: list[GenerativeRequestStats],
         errored: list[GenerativeRequestStats],
         measurement_time_s: float | int,
+        start_time: float | None = None,
+        end_time: float | None = None,
     ) -> GenerativeAudioMetricsSummary:
         """
         Compile audio distributions, throughput, and aggregate RTF.
@@ -1437,6 +1532,8 @@ class GenerativeMetrics(StandardBaseDict):
         :param incomplete: Incomplete requests included in audio distributions.
         :param errored: Failed requests included in audio distributions.
         :param measurement_time_s: Measured benchmark window in seconds.
+        :param start_time: Start of the measurement window for rates and concurrency.
+        :param end_time: End of the measurement window for rates and concurrency.
         :return: Audio metrics summary with distributions and available aggregate rates.
         :raises OverflowError: If accumulated weighted RTF exceeds floating-point range.
         :raises ValidationError: If the compiled audio summary fails schema validation.
@@ -1445,6 +1542,8 @@ class GenerativeMetrics(StandardBaseDict):
             successful=successful,
             incomplete=incomplete,
             errored=errored,
+            start_time=start_time,
+            end_time=end_time,
         )
 
         successful_output_seconds = None
@@ -1623,6 +1722,8 @@ class GenerativeMetrics(StandardBaseDict):
             incomplete=incomplete,
             errored=errored,
             measurement_time_s=end_time - start_time,
+            start_time=start_time,
+            end_time=end_time,
         )
 
         return GenerativeMetrics(
@@ -1834,17 +1935,33 @@ class GenerativeMetrics(StandardBaseDict):
             ),
             # Domain-specific stats
             text=GenerativeTextMetricsSummary.compile(
-                successful=successful, incomplete=incomplete, errored=errored
+                successful=successful,
+                incomplete=incomplete,
+                errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             image=GenerativeImageMetricsSummary.compile(
-                successful=successful, incomplete=incomplete, errored=errored
+                successful=successful,
+                incomplete=incomplete,
+                errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             video=GenerativeVideoMetricsSummary.compile(
-                successful=successful, incomplete=incomplete, errored=errored
+                successful=successful,
+                incomplete=incomplete,
+                errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             audio=audio_metrics_summary,
             tool_call=GenerativeToolCallMetricsSummary.compile(
-                successful=successful, incomplete=incomplete, errored=errored
+                successful=successful,
+                incomplete=incomplete,
+                errored=errored,
+                start_time=start_time,
+                end_time=end_time,
             ),
             # Multi-turn stats
             turns=GenerativeTurnMetrics.compile_by_turn(
