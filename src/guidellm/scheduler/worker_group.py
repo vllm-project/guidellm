@@ -12,11 +12,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import sys
 import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Generator, Sequence
 from multiprocessing import get_context
+from multiprocessing.connection import Connection
 from multiprocessing.context import BaseContext
 from multiprocessing.managers import BaseManager
 from multiprocessing.process import BaseProcess
@@ -245,10 +247,6 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
                 poll_interval=settings.mp_poll_interval,
             )
 
-        # Create shared pipes for capturing worker stdout/stderr
-        stdout_reader, stdout_writer = self.mp_context.Pipe(duplex=False)
-        stderr_reader, stderr_writer = self.mp_context.Pipe(duplex=False)
-
         # Initialize worker processes
         self.processes = []
         if self.backend.stamps_tokens_on_event_loop:
@@ -260,40 +258,33 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
             max_concurrency=max_conc,
             mp_context=self.mp_context,
         )
-        for rank in range(num_processes):
-            worker = WorkerProcess[RequestT, ResponseT](
-                worker_index=rank,
-                messaging=self.messaging.create_worker_copy(  # type: ignore[arg-type]
+        with self._worker_stdio(self.mp_context) as (stdout_writer, stderr_writer):
+            for rank in range(num_processes):
+                worker = WorkerProcess[RequestT, ResponseT](
                     worker_index=rank,
-                    max_buffer_send_size=None,
-                    max_buffer_receive_size=per_proc_max_buffer_size,
-                ),  # The non-group worker lacks the SchedulerState type. Type err.
-                backend=self.backend,
-                strategy=self.strategy,
-                async_limit=async_limits[rank],
-                session_limit=session_limits[rank],
-                fut_scheduling_time_limit=0.0,
-                startup_barrier=self.startup_barrier,
-                requests_generated_event=self.requests_generated_event,
-                constraint_reached_event=self.constraint_reached_event,
-                shutdown_event=self.shutdown_event,
-                error_event=self.error_event,
-                stdout_conn=stdout_writer,
-                stderr_conn=stderr_writer,
-                parent_logger=logger,
-                loop_lag=self.loop_lag,
-            )
-            proc = self.mp_context.Process(target=worker.run, daemon=False)
-            proc.start()
-            self.processes.append(proc)
-
-        # Close write-ends in parent so EOF fires when last worker exits
-        stdout_writer.close()
-        stderr_writer.close()
-
-        # Start reader thread to route worker output through main sys.stdout/stderr
-        self._pipe_reader_thread = PipeReaderThread(stdout_reader, stderr_reader)
-        self._pipe_reader_thread.start()
+                    messaging=self.messaging.create_worker_copy(  # type: ignore[arg-type]
+                        worker_index=rank,
+                        max_buffer_send_size=None,
+                        max_buffer_receive_size=per_proc_max_buffer_size,
+                    ),  # The non-group worker lacks the SchedulerState type. Type err.
+                    backend=self.backend,
+                    strategy=self.strategy,
+                    async_limit=async_limits[rank],
+                    session_limit=session_limits[rank],
+                    fut_scheduling_time_limit=0.0,
+                    startup_barrier=self.startup_barrier,
+                    requests_generated_event=self.requests_generated_event,
+                    constraint_reached_event=self.constraint_reached_event,
+                    shutdown_event=self.shutdown_event,
+                    error_event=self.error_event,
+                    stdout_conn=stdout_writer,
+                    stderr_conn=stderr_writer,
+                    parent_logger=logger,
+                    loop_lag=self.loop_lag,
+                )
+                proc = self.mp_context.Process(target=worker.run, daemon=False)
+                proc.start()
+                self.processes.append(proc)
 
         self._health_monitor_task = asyncio.create_task(self._process_health_monitor())
 
@@ -309,6 +300,33 @@ class WorkerProcessGroup(Generic[RequestT, ResponseT]):
         if wait_key == "error_event":
             detail = self._worker_error_details or "error_event is set"
             raise RuntimeError(f"Worker process group startup failed: {detail}")
+
+    @contextlib.contextmanager
+    def _worker_stdio(
+        self, context: BaseContext
+    ) -> Generator[tuple[Connection | None, Connection | None], None, None]:
+        """Capture worker output on platforms with selectable file descriptors."""
+        if sys.platform == "win32":
+            # Windows pipes expose handles that neither os.dup2 nor select accepts.
+            # Leave stdout and stderr inherited by the spawned workers.
+            yield None, None
+            return
+
+        with contextlib.ExitStack() as readers:
+            # Close the parent's writers after spawning so the reader can see EOF.
+            with contextlib.ExitStack() as writers:
+                stdout_reader, stdout_writer = context.Pipe(duplex=False)
+                readers.callback(stdout_reader.close)
+                writers.callback(stdout_writer.close)
+                stderr_reader, stderr_writer = context.Pipe(duplex=False)
+                readers.callback(stderr_reader.close)
+                writers.callback(stderr_writer.close)
+                yield stdout_writer, stderr_writer
+
+            reader = PipeReaderThread(stdout_reader, stderr_reader)
+            reader.start()
+            readers.pop_all()  # The running thread now owns both read ends.
+            self._pipe_reader_thread = reader
 
     async def _process_health_monitor(self):
         """Detect worker processes killed by OS signals (e.g. SIGSEGV, OOM)

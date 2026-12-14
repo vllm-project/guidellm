@@ -251,6 +251,45 @@ class TestWorkerProcessGroup:
 
     @pytest.mark.regression
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("platform", ["win32", "linux"])
+    async def test_worker_stdio_by_platform(self, mocker, platform):
+        """Windows pipe handles cannot be used with dup2 or select.
+
+        ## WRITTEN BY AI ##
+        """
+        group = WorkerProcessGroup(
+            requests=["req"], backend=MockBackend(), strategy=SynchronousStrategy()
+        )
+        module = "guidellm.scheduler.worker_group"
+        mocker.patch(f"{module}.sys", Mock(platform=platform), create=True)
+        mocker.patch(f"{module}.settings.mp_messaging_object", "queue")
+        context = mocker.patch(f"{module}.get_context").return_value
+        stdout, stderr = (Mock(), Mock()), (Mock(), Mock())
+        context.Pipe.side_effect = [stdout, stderr]
+        reader = mocker.patch(f"{module}.PipeReaderThread")
+        mocker.patch(f"{module}.wait_for_sync_objects", return_value="startup_barrier")
+        mocker.patch.object(group, "_process_health_monitor")
+
+        await group.create_processes()
+        await group._health_monitor_task
+        context.Process.return_value.start.assert_called_once_with()
+        worker = context.Process.call_args.kwargs["target"].__self__
+        if platform == "win32":
+            context.Pipe.assert_not_called()
+            reader.assert_not_called()
+            assert group._pipe_reader_thread is None
+            assert worker.stdout_conn is worker.stderr_conn is None
+        else:
+            assert worker.stdout_conn is stdout[1]
+            assert worker.stderr_conn is stderr[1]
+            stdout[1].close.assert_called_once_with()
+            stderr[1].close.assert_called_once_with()
+            reader.assert_called_once_with(stdout[0], stderr[0])
+            reader.return_value.start.assert_called_once_with()
+            assert group._pipe_reader_thread is reader.return_value
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
     async def test_request_updates_swallows_asyncio_timeout_error(self):
         """Idle polls from asyncio.wait_for must not abort request_updates.
 
