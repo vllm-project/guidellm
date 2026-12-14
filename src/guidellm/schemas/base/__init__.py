@@ -22,6 +22,12 @@ from .base import (
     standard_model_config,
 )
 from .info import RequestInfo, RequestSettings, RequestTimings
+from .metrics import (
+    DistributionMetric,
+    FloatMetric,
+    Metric,
+    MetricFilter,
+)
 from .request import (
     GenerationRequest,
     GenerationRequestArguments,
@@ -45,14 +51,18 @@ from .tool_call import ToolCall, ToolCallFunction
 __all__ = [
     "BaseModelT",
     "ConfidenceInterval",
+    "DistributionMetric",
     "DistributionSummary",
     "ErroredT",
+    "FloatMetric",
     "FunctionObjT",
     "GenerationRequest",
     "GenerationRequestArguments",
     "GenerationResponse",
     "GenerativeRequestStats",
     "IncompleteT",
+    "Metric",
+    "MetricFilter",
     "PercentileIntervals",
     "Percentiles",
     "PydanticClassRegistryMixin",

@@ -5,10 +5,11 @@ tables appear when all expected tool call requests errored.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import ClassVar, Literal
 
 import pytest
 
+from guidellm.benchmark.metric_definitions import MetricDefinition
 from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
 from guidellm.benchmark.schemas.base import BenchmarkConfig
 from guidellm.benchmark.schemas.metrics import (
@@ -25,6 +26,7 @@ from guidellm.scheduler import (
     ThroughputStrategy,
 )
 from guidellm.schemas import (
+    FloatMetric,
     GenerativeRequestStats,
     RequestInfo,
     RequestTimings,
@@ -75,6 +77,95 @@ def test_audio_metrics_summary_preserves_measurements_and_zero_quality_values():
     assert summary.rtf.output.successful.mean == pytest.approx(0.5)
     assert summary.underrun_seconds.output.successful.mean == 0
     assert summary.continuity_ok_rate.output.successful.mean == 0
+
+
+@pytest.mark.regression
+def test_dynamic_callbacks_preserve_legacy_metrics_and_run_once(mocker):
+    """Dispatch independent factories without storing callbacks or per-run state.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _make_scheduled_stats("request", 11, 11, 12)
+    accumulator = _make_accumulator([request], 10, 20)
+    accumulator.config.confidence = None
+    original = GenerativeMetrics.compile(accumulator)
+    compute = mocker.Mock(
+        return_value=FloatMetric(
+            name="example.count", units="requests", filters=[], value=1
+        )
+    )
+    undefined = mocker.Mock(return_value=None)
+
+    def counts(requests):
+        assert requests == [request]
+        yield MetricDefinition("example.count", compute)
+
+    def missing(requests):
+        yield MetricDefinition("example.missing", undefined)
+
+    class ExtendedMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (
+            *GenerativeMetrics._metric_factories,
+            counts,
+            missing,
+        )
+
+    extended = ExtendedMetrics.compile(accumulator)
+    compute.assert_called_once_with()
+    undefined.assert_called_once_with()
+    assert (
+        extended.model_dump(exclude={"example.count", "example.missing"})
+        == original.model_dump()
+    )
+    loaded = ExtendedMetrics.model_validate_json(extended.model_dump_json())
+    assert loaded.metric_entries == extended.metric_entries
+    compute.assert_called_once_with()
+    undefined.assert_called_once_with()
+    with pytest.raises(TypeError):
+        extended.metric_entries["example.count"] = None
+    assert not GenerativeMetrics.compile(_make_accumulator([], 10, 20)).metric_entries
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("key", ["request_totals", "example.null"])
+def test_dynamic_definition_collisions_include_nulls(mocker, key):
+    """Reject legacy-field and duplicate-null keys before processing the collision.
+
+    ## WRITTEN BY AI ##
+    """
+    colliding = mocker.Mock(return_value=None)
+
+    def definitions(requests):
+        if key == "example.null":
+            yield MetricDefinition(key, lambda: None)
+        yield MetricDefinition(key, colliding)
+
+    class CollidingMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (definitions,)
+
+    with pytest.raises(ValueError, match="Duplicate or reserved"):
+        CollidingMetrics.compile(_make_accumulator([], 10, 20))
+    colliding.assert_not_called()
+
+
+@pytest.mark.regression
+def test_dynamic_callback_failures_propagate():
+    """Calculation errors cannot silently erase a metric from a report.
+
+    ## WRITTEN BY AI ##
+    """
+
+    def compute():
+        raise RuntimeError("producer failed")
+
+    def definitions(requests):
+        yield MetricDefinition("example.failure", compute)
+
+    class FailingMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (definitions,)
+
+    with pytest.raises(RuntimeError, match="producer failed"):
+        FailingMetrics.compile(_make_accumulator([], 10, 20))
 
 
 def _make_errored_tool_call_stats(request_id: str) -> GenerativeRequestStats:

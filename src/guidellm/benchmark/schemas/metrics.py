@@ -12,10 +12,13 @@ performance metrics for request processing and queueing behavior.
 from __future__ import annotations
 
 import math
-from typing import Literal, TypeAlias
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import ClassVar, Literal, TypeAlias
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 
+from guidellm.benchmark.metric_definitions import MetricDefinitionFactory
 from guidellm.benchmark.schemas.accumulator import (
     GenerativeBenchmarkAccumulator,
 )
@@ -29,7 +32,12 @@ from guidellm.schemas import (
     StatusBreakdown,
     StatusDistributionSummary,
 )
+from guidellm.schemas.base.metrics import Metric
 from guidellm.schemas.benchmark import GoodputSLO
+from guidellm.utils.metrics import (
+    validate_metric_identity,
+    validate_metric_key,
+)
 
 __all__ = [
     "GenerativeAudioMetricsSummary",
@@ -1151,6 +1159,43 @@ class GenerativeMetrics(StandardBaseDict):
     successful, incomplete, and errored requests.
     """
 
+    __pydantic_extra__: dict[str, Metric | None] = Field(init=False)
+    _metric_factories: ClassVar[tuple[MetricDefinitionFactory, ...]] = ()
+
+    @property
+    def metric_entries(self) -> Mapping[str, Metric | None]:
+        """
+        :return: Read-only view of dynamic entries, separate from legacy fields
+        """
+        return MappingProxyType(self.__pydantic_extra__)
+
+    @model_validator(mode="after")
+    def validate_metric_entries(self) -> GenerativeMetrics:
+        """
+        :return: This model with canonical dynamic identities validated
+        :raises ValueError: If an entry's key is invalid or differs from its payload
+        """
+        for key, value in self.__pydantic_extra__.items():
+            validate_metric_identity(key, value)
+        return self
+
+    @classmethod
+    def _compile_dynamic_metrics(
+        cls, successful: Sequence[GenerativeRequestStats]
+    ) -> dict[str, Metric | None]:
+        entries: dict[str, Metric | None] = {}
+        for factory in cls._metric_factories:
+            for definition in factory(successful):
+                validate_metric_key(definition.key)
+                if definition.key in cls.model_fields or definition.key in entries:
+                    raise ValueError(
+                        f"Duplicate or reserved metric key: {definition.key!r}"
+                    )
+                value = definition.compute()
+                validate_metric_identity(definition.key, value)
+                entries[definition.key] = value
+        return entries
+
     # Request stats
     request_totals: StatusBreakdown[int, int, int, int] = Field(
         description="Request counts by status: successful, incomplete, errored, total"
@@ -1658,7 +1703,8 @@ class GenerativeMetrics(StandardBaseDict):
             measurement_time_s=end_time - start_time,
         )
 
-        return GenerativeMetrics(
+        return cls(
+            **cls._compile_dynamic_metrics(successful),
             slo_attainment=slo_attainment,
             slo_determined_requests=slo_determined,
             request_goodput=request_goodput,
