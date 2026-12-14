@@ -2084,6 +2084,171 @@ class TestResponsesInjectionTurnFormat:
         assert fco[0]["call_id"] == "call_1"
         assert fco[0]["output"] == '{"ok": true}'
 
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("text", "reasoning", "multiturn_reasoning", "expected_content"),
+        [
+            (None, None, False, None),
+            ("", None, False, None),
+            ("Checking London.", None, False, "Checking London."),
+            (
+                "Checking London.",
+                "Need London too.",
+                True,
+                "<think>Need London too.</think>Checking London.",
+            ),
+            (None, "Need London too.", True, "<think>Need London too.</think>"),
+        ],
+    )
+    def test_multi_step_injection_preserves_tool_calls_in_history(
+        self,
+        handler,
+        text,
+        reasoning,
+        multiturn_reasoning,
+        expected_content,
+    ):
+        """An injection turn that returns follow-up tool calls preserves both
+        any assistant text/reasoning and its function_call items in client-side
+        history so the next function_call_output remains paired by call_id.
+
+        ## WRITTEN BY AI ##
+        """
+        tools = [{"type": "function", "name": "get_weather"}]
+        tc1_req = GenerationRequest(
+            columns={"text_column": ["Weather in Paris and London?"]},
+            turn_type="client_tool_call",
+        )
+        tc1_resp = GenerationResponse(
+            request_id="r1",
+            request_args="{}",
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    function=ToolCallFunction(
+                        name="get_weather", arguments='{"city": "Paris"}'
+                    ),
+                )
+            ],
+        )
+        inj1_req = GenerationRequest(
+            columns={
+                "tool_response_column": ["rainy, 57F"],
+                "tools_column": [tools],
+            },
+            turn_type="tool_response_injection",
+        )
+        inj1_resp = GenerationResponse(
+            request_id="r2",
+            request_args="{}",
+            text=text,
+            reasoning_text=reasoning,
+            tool_calls=[
+                ToolCall(
+                    id="call_2",
+                    function=ToolCallFunction(
+                        name="get_weather", arguments='{"city": "London"}'
+                    ),
+                )
+            ],
+        )
+        inj2_req = GenerationRequest(
+            columns={"tool_response_column": ["sunny, 70F"]},
+            turn_type="tool_response_injection",
+        )
+
+        result = handler.format(
+            inj2_req,
+            history=[(tc1_req, tc1_resp), (inj1_req, inj1_resp)],
+            multiturn_reasoning=multiturn_reasoning,
+        )
+
+        expected = [
+            {
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "get_weather",
+                "arguments": '{"city": "Paris"}',
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": "rainy, 57F",
+            },
+            {
+                "type": "function_call",
+                "call_id": "call_2",
+                "name": "get_weather",
+                "arguments": '{"city": "London"}',
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "call_2",
+                "output": "sunny, 70F",
+            },
+        ]
+        if expected_content is not None:
+            expected.insert(2, {"role": "assistant", "content": expected_content})
+
+        assert result.body["input"][1:] == expected
+
+    @pytest.mark.regression
+    def test_injection_reasoning_only_response_in_history(self, handler):
+        """An injection turn with reasoning_text and no text preserves wrapped
+        reasoning when multiturn_reasoning is enabled.
+
+        ## WRITTEN BY AI ##
+        """
+        tc_req = GenerationRequest(
+            columns={"text_column": ["ask"]},
+            turn_type="client_tool_call",
+        )
+        tc_resp = GenerationResponse(
+            request_id="r1",
+            request_args="{}",
+            tool_calls=[
+                ToolCall(
+                    id="call_1",
+                    function=ToolCallFunction(name="get_data", arguments="{}"),
+                )
+            ],
+        )
+        inj_req = GenerationRequest(
+            columns={"tool_response_column": ['{"ok": true}']},
+            turn_type="tool_response_injection",
+        )
+        inj_resp = GenerationResponse(
+            request_id="r2",
+            request_args="{}",
+            text=None,
+            reasoning_text="Done thinking.",
+        )
+        follow_up = GenerationRequest(columns={"text_column": ["next"]})
+
+        result = handler.format(
+            follow_up,
+            history=[(tc_req, tc_resp), (inj_req, inj_resp)],
+            multiturn_reasoning=True,
+        )
+
+        assert result.body["input"][1:4] == [
+            {
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "get_data",
+                "arguments": "{}",
+            },
+            {
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": '{"ok": true}',
+            },
+            {
+                "role": "assistant",
+                "content": "<think>Done thinking.</think>",
+            },
+        ]
+
 
 @pytest.mark.regression
 @pytest.mark.parametrize(

@@ -537,7 +537,7 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
 
         return self._format_prompts(columns, "audio_column")
 
-    def _build_turn_messages(  # noqa: C901
+    def _build_turn_messages(
         self,
         req: GenerationRequest,
         res: GenerationResponse | None,
@@ -552,7 +552,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
           response messages — those come from the following injection turn).
         * ``"tool_response_injection"``: tool-role messages built from
           ``prior_response.tool_calls`` IDs + this turn's
-          ``tool_response_column``, then the assistant text response.
+          ``tool_response_column``, then the assistant response (text and/or
+          follow-up tool_calls in multi-step tool loops).
         * ``"standard"``: user content + assistant text response.
 
         :param req: The request for this history turn.
@@ -566,7 +567,7 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         multiturn_reasoning = kwargs.get("multiturn_reasoning", False)
 
         if req.turn_type == "tool_response_injection":
-            # Injection turn: tool-role messages then assistant text.
+            # Injection turn: tool-role messages for prior tool calls.
             if prior_response and prior_response.tool_calls:
                 tool_response_columns = req.columns.get("tool_response_column", [])
                 messages.extend(
@@ -574,39 +575,34 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
                         prior_response.tool_calls, tool_response_columns
                     )
                 )
-            if res is not None and res.text is not None:
-                wrapped = _wrap_reasoning(res.reasoning_text, multiturn_reasoning)
-                content = res.text
-                if wrapped:
-                    content = wrapped + content
-                messages.append({"role": "assistant", "content": content})
         else:
             # Standard or tool_call turn: recorded messages, or system + user content.
             self._append_request_content_messages(messages, req, **kwargs)
 
-            # Assistant response for history replay.
-            wrapped = _wrap_reasoning(
-                res.reasoning_text if res else None, multiturn_reasoning
-            )
-            if res is not None:
-                if res.tool_calls:
-                    # Tool-call turn: assistant with tool_calls only.
-                    # Tool response messages come from the injection turn.
-                    assistant_content = res.text
-                    if wrapped:
-                        assistant_content = wrapped + (assistant_content or "")
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": assistant_content,
-                            "tool_calls": [tc.model_dump() for tc in res.tool_calls],
-                        }
-                    )
-                elif res.text is not None or wrapped:
-                    content = res.text or ""
-                    if wrapped:
-                        content = wrapped + content
-                    messages.append({"role": "assistant", "content": content})
+        # Assistant response for history replay (text and/or tool_calls, including
+        # multi-step tool loops where an injection turn returns follow-up tool_calls).
+        wrapped = _wrap_reasoning(
+            res.reasoning_text if res else None, multiturn_reasoning
+        )
+        if res is not None:
+            if res.tool_calls:
+                # Tool-call response: assistant with tool_calls.
+                # Tool response messages come from the following injection turn.
+                assistant_content = res.text
+                if wrapped:
+                    assistant_content = wrapped + (assistant_content or "")
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": assistant_content,
+                        "tool_calls": [tc.model_dump() for tc in res.tool_calls],
+                    }
+                )
+            elif res.text is not None or wrapped:
+                content = res.text or ""
+                if wrapped:
+                    content = wrapped + content
+                messages.append({"role": "assistant", "content": content})
 
         if res is not None and not res.text:
             self._append_audio_content(messages, res)
