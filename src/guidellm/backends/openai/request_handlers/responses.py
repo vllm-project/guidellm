@@ -480,6 +480,9 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
 
         data = json.loads(line)
         _check_streaming_error(data)
+        if isinstance(data, dict) and data.get("type") == "error":
+            # ResponseErrorEvent carries the error fields directly on the event.
+            _check_streaming_error({"error": data})
         return data
 
     @staticmethod
