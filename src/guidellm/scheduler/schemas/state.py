@@ -181,11 +181,11 @@ class SchedulerState(StandardBaseModel):
     num_processes: int = Field(
         description="Number of worker processes in this scheduler", default=-1
     )
-    start_time: float = Field(
+    start_scheduling_time: float = Field(
         description="Unix timestamp when the scheduler started",
         default_factory=time.time,
     )
-    end_time: float | None = Field(
+    end_scheduling_time: float | None = Field(
         default=None, description="Unix timestamp when the scheduler stopped"
     )
     start_requests_time: float | None = Field(
@@ -257,3 +257,12 @@ class SchedulerState(StandardBaseModel):
             "added once the workers exit"
         ),
     )
+
+    @property
+    def start_time(self) -> float:
+        """
+        :return: First request timestamp, falling back to the scheduling start
+        """
+        if self.start_requests_time is not None:
+            return self.start_requests_time
+        return self.start_scheduling_time

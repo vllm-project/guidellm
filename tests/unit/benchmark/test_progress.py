@@ -299,7 +299,7 @@ def test_live_update_shows_output_tokens(accumulator):
         )
 
     state = _GenerativeProgressTaskState(strategy_type="synchronous")
-    state.update(accumulator, SchedulerState(start_time=1.0))
+    state.update(accumulator, SchedulerState(start_scheduling_time=1.0))
 
     assert state.prompt_tokens == 100
     assert state.output_tokens == 10

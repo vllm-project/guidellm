@@ -6,12 +6,21 @@ from types import SimpleNamespace
 import pytest
 
 from guidellm.benchmark.outputs.csv import GenerativeBenchmarkerCSV
-from guidellm.benchmark.schemas.metrics import SLOAttainmentSummary
+from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
+from guidellm.benchmark.schemas.metrics import (
+    GenerativeAudioMetricsSummary,
+    GenerativeMetrics,
+    SLOAttainmentSummary,
+)
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.scheduler import ConcurrentStrategy, ThroughputStrategy
 from guidellm.schemas import (
+    GenerativeRequestStats,
+    RequestInfo,
+    RequestTimings,
     SampleUncertainty,
     StatusDistributionSummary,
+    UsageMetrics,
 )
 from guidellm.schemas.base.statistics import PERCENTILE_PROBABILITIES
 from guidellm.schemas.benchmark import GoodputSLO
@@ -227,6 +236,102 @@ class TestHasDistributionData:
 
 
 @pytest.mark.asyncio
+@pytest.mark.regression
+@pytest.mark.parametrize("status", ["successful", "incomplete", "errored"])
+async def test_finalize_exports_zero_observations_and_intervals(tmp_path: Path, status):
+    """Measured zeros retain statistics and intervals; empty statuses stay absent.
+
+    ## WRITTEN BY AI ##
+    """
+    benchmark = make_benchmark(strategy=ThroughputStrategy(), rps=1.0, tps=10.0)
+    observations = {name: [] for name in ("successful", "incomplete", "errored")}
+    observations[status] = [0.0] * 200
+    benchmark.metrics.time_to_first_token_ms = StatusDistributionSummary.from_values(
+        **observations,
+        uncertainty=SampleUncertainty(confidence=0.95),
+    )
+
+    output = GenerativeBenchmarkerCSV(output_path=tmp_path / "zero_metrics.csv")
+    path = await output.finalize(report(benchmark))
+    rows = list(csv.reader(path.open()))
+    columns = {
+        (group, name, stat): value
+        for group, name, stat, value in zip(*rows, strict=True)
+    }
+    label = f"{status.capitalize()} ms"
+
+    for statistic in ("Mean", "Median", "Std Dev"):
+        assert columns[("Time to First Token", label, statistic)] == "0.0"
+    assert columns[("Time to First Token", label, "Mean CI")] == "[0.0, 0.0]"
+    percentile_cis = json.loads(
+        columns[("Time to First Token", label, "Percentile CIs")]
+    )
+    assert percentile_cis["p50"] == [0.0, 0.0]
+    assert {name for group, name, _ in columns if group == "Time to First Token"} == {
+        label
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.regression
+@pytest.mark.parametrize("record_sends", [False, True])
+async def test_finalize_distinguishes_missing_and_zero_round_trips(
+    tmp_path: Path, record_sends: bool
+):
+    """Compile request timings before exporting missing or measured zero round trips.
+
+    ## WRITTEN BY AI ##
+    """
+    benchmark = make_benchmark(strategy=ThroughputStrategy(), rps=1.0, tps=10.0)
+    accumulator = GenerativeBenchmarkAccumulator(config=benchmark.config)
+    accumulator.timings.measure_start = 1.0
+    accumulator.timings.measure_end = 3.0
+    accumulator.completed.requests_stats = [
+        GenerativeRequestStats(
+            request_id=str(index),
+            info=RequestInfo(
+                request_id=str(index),
+                status="completed",
+                timings=RequestTimings(
+                    resolve_start=1.0,
+                    resolve_end=2.0,
+                    request_start=1.0,
+                    request_end=2.0,
+                    first_token_iteration=1.5,
+                    last_token_iteration=1.5,
+                    last_request_sent=1.5 if record_sends else None,
+                    request_sent_sum=1.5 if record_sends else 0.0,
+                    request_sent_count=1 if record_sends else 0,
+                    token_received_sum=1.5,
+                    token_received_count=1,
+                ),
+            ),
+            input_metrics=UsageMetrics(text_tokens=8),
+            output_metrics=UsageMetrics(text_tokens=8),
+        )
+        for index in range(200)
+    ]
+    benchmark.metrics = GenerativeMetrics.compile(accumulator)
+    serialized = benchmark.metrics.model_dump(mode="json")
+    for metric in ("time_to_last_round_trip_ms", "avg_round_trip_time_ms"):
+        assert serialized[metric]["successful"]["count"] == (200 if record_sends else 0)
+
+    output = GenerativeBenchmarkerCSV(output_path=tmp_path / "round_trip_metrics.csv")
+    path = await output.finalize(report(benchmark))
+    rows = list(csv.reader(path.open()))
+    columns = {
+        (group, name, stat): value
+        for group, name, stat, value in zip(*rows, strict=True)
+    }
+    for group in ("Time To Last Round Trip", "Avg Round Trip Time"):
+        if record_sends:
+            assert columns[(group, "Successful ms", "Mean")] == "0.0"
+            assert columns[(group, "Successful ms", "Mean CI")] == "[0.0, 0.0]"
+        else:
+            assert not any(column_group == group for column_group, _, _ in columns)
+
+
+@pytest.mark.asyncio
 @pytest.mark.sanity
 async def test_finalize_aligns_columns_in_written_csv(tmp_path: Path):
     """
@@ -260,6 +365,7 @@ async def test_finalize_aligns_columns_in_written_csv(tmp_path: Path):
         "_add_server_throughput_metrics",
         "_add_slo_attainment_metrics",
         "_add_modality_metrics",
+        "_add_audio_summary_metrics",
         "_add_scheduler_info",
         "_add_runtime_info",
         "_add_warnings",
@@ -287,6 +393,82 @@ async def test_finalize_aligns_columns_in_written_csv(tmp_path: Path):
     data_rows = rows[3:]
     assert data_rows[0] == ["a1", ""]
     assert data_rows[1] == ["a2", "b2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.regression
+async def test_finalize_exports_audio_frames_metrics_and_summary(
+    tmp_path: Path,
+) -> None:
+    """Check Frames labeling, audio measurements, and aggregate CSV fields.
+
+    :param tmp_path: Temporary directory for the generated CSV.
+    :return: None.
+    :raises AssertionError: If an exported field or value differs.
+    :raises OSError: If the CSV cannot be written.
+    ## WRITTEN BY AI ##
+    """
+    stats = GenerativeRequestStats(
+        request_id="audio-csv",
+        info=RequestInfo(
+            request_id="audio-csv",
+            status="completed",
+            timings=RequestTimings(
+                request_start=1,
+                request_end=2,
+                resolve_end=2,
+                first_audio_iteration=1.1,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_tokens=5, audio_seconds=10),
+        output_metrics=UsageMetrics(
+            audio_tokens=7,
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+            audio_ttfp_ms=100,
+            audio_rtf=0.5,
+            audio_underrun_seconds=0.02,
+            audio_continuity_ok=1,
+        ),
+    )
+    benchmark = make_benchmark(
+        strategy=ConcurrentStrategy(streams=1),
+        rps=1.0,
+        tps=0.0,
+    )
+    audio = GenerativeAudioMetricsSummary.compile([stats], [], [])
+    audio.audio_throughput = 0.01
+    audio.aggregate_rtf = 0.5
+    benchmark.metrics.audio = audio
+
+    path = await GenerativeBenchmarkerCSV(output_path=tmp_path / "audio.csv").finalize(
+        report(benchmark)
+    )
+    rows = list(csv.reader(path.open()))
+    columns = {
+        (group, name, units): value
+        for group, name, units, value in zip(*rows, strict=True)
+    }
+
+    assert float(columns[("Audio Frames", "Successful Output", "Mean")]) == 2400
+    assert float(
+        columns[("Audio Seconds", "Successful Output", "Mean")]
+    ) == pytest.approx(0.1)
+    assert float(columns[("Audio TTFP (ms)", "Successful Output", "Mean")]) == 100
+    assert float(columns[("Audio RTF", "Successful Output", "Mean")]) == 0.5
+    assert float(
+        columns[("Audio Underrun (seconds)", "Successful Output", "Mean")]
+    ) == pytest.approx(0.02)
+    assert (
+        float(columns[("Audio Continuity OK rate (0-1)", "Successful Output", "Mean")])
+        == 1
+    )
+    assert columns[("Audio Summary", "Generated Output Audio", "Sec")] == "0.1"
+    assert float(
+        columns[("Audio Summary", "Audio Throughput", "audio sec / wall sec")]
+    ) == pytest.approx(0.01)
+    assert float(columns[("Audio Summary", "Aggregate RTF", "Ratio")]) == 0.5
 
 
 @pytest.mark.asyncio
@@ -551,10 +733,6 @@ class TestServerThroughputGoodputColumns:
         """
         The goodput columns are written even when no request met the
         objectives.
-
-        _add_stats_for_metric drops any status whose total is 0.0, which would
-        omit the columns from the CSV while the console and JSON still report
-        0.0 for the same run.
 
         ## WRITTEN BY AI ##
         """

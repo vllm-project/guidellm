@@ -1,11 +1,11 @@
 """
 Concrete conversation graph schemas for generative benchmarks.
 
-Binds the generic :class:`~guidellm.scheduler.schemas.ConversationGraph` and
-:class:`~guidellm.scheduler.schemas.ConversationNode` to
-:class:`~guidellm.schemas.request.GenerationRequest`, providing the data pipeline
-and benchmark layer with typed graph models and helpers for constructing graphs
-from node maps with parent dependency refs.
+Binds the generic :class:`~guidellm.schemas.conversation.ConversationGraph` and
+:class:`~guidellm.schemas.conversation.ConversationNode` to
+:class:`~guidellm.schemas.base.request.GenerationRequest`, providing the data
+pipeline and benchmark layer with typed graph models and helpers for
+constructing graphs from node maps with parent dependency refs.
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ from __future__ import annotations
 import uuid
 from typing import Self, cast
 
-from guidellm.scheduler.schemas import (
+from guidellm.schemas.base.request import GenerationRequest
+from guidellm.schemas.conversation import (
     ConversationEdge,
     ConversationGraph,
     ConversationNode,
     HistoryContext,
 )
-from guidellm.schemas.base.request import GenerationRequest
 
 __all__ = [
     "GenerativeConversationGraph",

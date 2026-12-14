@@ -27,15 +27,14 @@ from guidellm.scheduler import (
     TraceReplayStrategy,
     WorkerProcessGroup,
 )
-from guidellm.scheduler.schemas import (
+from guidellm.schemas import (
     ConversationGraph,
-    HistoryContext,
-)
-from guidellm.scheduler.schemas.conversation_graph import (
+    GenerationRequest,
     GenerativeConversationGraph,
     GenerativeConversationNode,
+    HistoryContext,
+    RequestSettings,
 )
-from guidellm.schemas import GenerationRequest, RequestSettings
 from guidellm.schemas.data import (
     FileDataArgs,
     GenerativeColumnMapperArgs,
@@ -82,7 +81,7 @@ def _trace_file_source(trace_path: Path) -> FileDataArgs:
 
 def _mock_processor() -> Mock:
     proc = Mock()
-    proc.encode.side_effect = lambda text: list(range(len(text.split())))
+    proc.encode.side_effect = lambda text, **_kwargs: list(range(len(text.split())))
     proc.decode.side_effect = lambda tokens, skip_special_tokens=False: " ".join(
         f"tok{i}" for i, _ in enumerate(tokens)
     )
