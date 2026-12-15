@@ -70,6 +70,11 @@ def test_registered_metrics_report_round_trip(tmp_path, mocker, format_, availab
             type(entries["speculative_decoding.pooled_acceptance_rate"]) is FloatMetric
         )
         assert entries["speculative_decoding.pooled_acceptance_rate"].value == 0
+        for family, expected_mean in (("acceptance_length", 1), ("acceptance_rate", 0)):
+            step = entries[f"speculative_decoding.per_step_{family}"]
+            assert isinstance(step, DistributionMetric)
+            assert step.count == 2
+            assert step.mean == expected_mean
         null_key = (
             "speculative_decoding.pooled_acceptance_length[generation_phase=reasoning]"
         )

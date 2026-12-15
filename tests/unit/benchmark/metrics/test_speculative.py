@@ -47,6 +47,147 @@ def _pair(entries, family, phase=None, position=None):
     return distribution, pooled.value if pooled is not None else None
 
 
+def _step(entries, family, phase=None):
+    filters = (
+        [MetricFilter(key="generation_phase", value=phase)] if phase is not None else []
+    )
+    distribution = entries[
+        metric_key(f"speculative_decoding.per_step_{family}", filters)
+    ]
+    assert isinstance(distribution, DistributionMetric)
+    return distribution
+
+
+@pytest.mark.regression
+def test_step_length_from_summary_histograms():
+    """Histogram frequencies weight individual steps rather than request averages.
+
+    ## WRITTEN BY AI ##
+    """
+    entries = _compile(
+        [
+            _speculative_stats("short", 2, 2, 4, [1, 0, 1]),
+            _speculative_stats("long", 8, 0, 16, [8, 0]),
+            _speculative_stats("no-histogram", 100, 100, 200, None),
+            _speculative_stats("invalid-histogram", 2, 0, 4, [0, 0, 2]),
+        ]
+    )
+    length = _step(entries, "acceptance_length")
+    assert length.count == 10
+    assert length.mean == pytest.approx(1.2)
+    assert length.total_sum == pytest.approx(12)
+    assert length.variance == pytest.approx(0.36)
+    assert (length.min, length.max, length.median, length.mode) == (1, 3, 1, 1)
+    assert length.percentiles.p90 == 1
+    assert length.percentiles.p95 == 3
+    assert length.units == "tokens/step"
+    assert length.mean_ci is None
+    assert length.percentile_cis is None
+    assert "speculative_decoding.per_step_acceptance_rate" not in entries
+
+
+@pytest.mark.regression
+def test_step_histograms_remain_compressed(mocker):
+    """Large summary populations require storage proportional to histogram width.
+
+    ## WRITTEN BY AI ##
+    """
+    summarize = mocker.spy(speculative.DistributionSummary, "from_values")
+    entries = _compile(
+        [_speculative_stats("large", 100_000, 200_000, 300_000, [0, 0, 100_000])]
+    )
+    length = _step(entries, "acceptance_length")
+    assert length.count == 100_000
+    assert length.mean == length.min == length.max == 3
+    assert length.variance == 0
+    assert all(len(call.args[0]) <= 4 for call in summarize.call_args_list)
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("summary", [True, False])
+def test_step_metrics_without_phase_usage(summary):
+    """Detailed counters give overall step distributions without phase information.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _detailed_request(reasoning=None, output=None)
+    if not summary:
+        raw = request.response_metrics.speculative_decoding
+        raw.num_spec_steps = raw.num_accepted_draft_tokens = raw.num_draft_tokens = None
+        raw.acceptance_histogram = None
+    before = request.model_dump()
+    entries = _compile([request])
+    length = _step(entries, "acceptance_length")
+    assert length.count == 4
+    assert length.mean == 2.5
+    assert length.variance == 1.25
+    assert length.percentiles.p50 == 2
+    assert length.percentiles.p95 == 4
+    rate = _step(entries, "acceptance_rate")
+    assert rate.count == 4
+    assert rate.mean == pytest.approx((200 / 3 + 0 + 50 + 100) / 4)
+    assert rate.mean != pytest.approx(100 * 6 / 9)
+    assert (rate.min, rate.max, rate.median) == (0, 100, 50)
+    assert rate.units == "%"
+    assert rate.mean_ci is None
+    assert rate.percentile_cis is None
+    assert all("generation_phase=" not in key for key in entries)
+    assert request.model_dump() == before
+    restored = GenerativeRequestStats.model_validate_json(request.model_dump_json())
+    assert _compile([restored]) == entries
+
+
+@pytest.mark.regression
+def test_step_phase_distributions():
+    """Phase distributions partition steps and retain their individual variability.
+
+    ## WRITTEN BY AI ##
+    """
+    entries = _compile([_detailed_request()])
+    reasoning = _step(entries, "acceptance_length", phase="reasoning")
+    content = _step(entries, "acceptance_length", phase="content")
+    overall = _step(entries, "acceptance_length")
+    assert reasoning.count == 3
+    assert reasoning.mean == 2
+    assert reasoning.variance == pytest.approx(2 / 3)
+    assert content.count == 1
+    assert content.mean == 4
+    assert reasoning.count + content.count == overall.count
+    assert reasoning.total_sum + content.total_sum == overall.total_sum
+    rate = _step(entries, "acceptance_rate", phase="reasoning")
+    assert rate.count == 3
+    assert rate.mean == pytest.approx((200 / 3 + 0 + 50) / 3)
+    assert _step(entries, "acceptance_rate", phase="content").mean == 100
+    assert [(f.key, f.value) for f in rate.filters] == [
+        ("generation_phase", "reasoning")
+    ]
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("drafted", [[0, 2, 1], [0, 0, 0], []])
+def test_step_zero_denominators_and_empty_phases(drafted):
+    """Zero-draft steps count toward length but cannot supply acceptance rates.
+
+    ## WRITTEN BY AI ##
+    """
+    accepted = [int(value == 1) for value in drafted]
+    entries = _compile(
+        [_phase_stats("zero", accepted, drafted, 0, len(drafted) + sum(accepted) + 1)]
+    )
+    length = _step(entries, "acceptance_length")
+    rate = _step(entries, "acceptance_rate")
+    assert length.count == len(drafted)
+    assert length.total_sum == len(drafted) + sum(accepted)
+    assert rate.count == sum(value > 0 for value in drafted)
+    assert rate.mean == (50 if any(drafted) else 0)
+    for family in ("acceptance_length", "acceptance_rate"):
+        assert _step(entries, family, phase="reasoning").count == 0
+        assert (
+            _step(entries, family, phase="content").count
+            == _step(entries, family).count
+        )
+
+
 @pytest.mark.regression
 def test_pooling_and_equal_request_means():
     """Unequal request exposures distinguish pooled ratios from request means.
@@ -83,7 +224,7 @@ def test_pooling_and_equal_request_means():
         for value in entries.values()
         if isinstance(value, DistributionMetric)
     )
-    assert len(entries) == 12
+    assert len(entries) == 13
 
 
 @pytest.mark.regression
@@ -159,6 +300,16 @@ def test_phase_populations_and_single_interpretation(mocker):
     interpret = mocker.spy(speculative, "_request_counts")
     entries = _compile(requests)
     assert interpret.call_count == len(requests)
+    step_length = _step(entries, "acceptance_length")
+    assert step_length.count == 107
+    assert step_length.mean == pytest.approx(211 / 107)
+    step_rate = _step(entries, "acceptance_rate")
+    assert step_rate.count == 7
+    assert step_rate.mean == pytest.approx(300 / 7)
+    assert _step(entries, "acceptance_rate", phase="reasoning").count == 4
+    assert _step(entries, "acceptance_rate", phase="reasoning").mean == 25
+    assert _step(entries, "acceptance_rate", phase="content").count == 2
+    assert _step(entries, "acceptance_rate", phase="content").mean == 50
     length, pooled = _pair(entries, "acceptance_length", phase="reasoning")
     assert pooled == 1.5
     assert length.mean == 2
@@ -196,7 +347,7 @@ def test_zero_steps_and_detailed_only_phase_availability():
     ## WRITTEN BY AI ##
     """
     entries = _compile([_speculative_stats("zero", 0, 0, 0, [0, 0, 0])])
-    assert len(entries) == 12
+    assert len(entries) == 13
     for value in entries.values():
         assert value is None or (value.count == 0 and value.mean == 0)
     detailed = _phase_stats("detailed", [0, 0], [2, 2], 0, 3)
@@ -204,7 +355,7 @@ def test_zero_steps_and_detailed_only_phase_availability():
     raw.num_spec_steps = raw.num_accepted_draft_tokens = raw.num_draft_tokens = None
     raw.acceptance_histogram = None
     entries = _compile([detailed])
-    assert len(entries) == 28  # Four undefined overall scalars plus two full phases.
+    assert len(entries) == 34  # Existing entries plus two step metrics per group.
     assert _pair(entries, "acceptance_length")[1] is None
     empty, pooled = _pair(entries, "acceptance_length", phase="reasoning")
     assert empty.count == 0
@@ -503,6 +654,7 @@ def test_inconsistent_details_preserve_overall_metrics(overrides):
     assert all("generation_phase=" not in key for key in phased)
     assert _pair(phased, "acceptance_length")[1] is not None
     assert _pair(phased, "acceptance_rate")[1] is not None
+    assert "speculative_decoding.per_step_acceptance_rate" not in phased
 
 
 @pytest.mark.regression
@@ -521,6 +673,8 @@ def test_unavailable_phase_usage(reasoning, output):
     entries = _compile([request])
     assert all("generation_phase=" not in key for key in entries)
     assert _pair(entries, "acceptance_length")[1] == 2.5
+    assert _step(entries, "acceptance_length").count == 4
+    assert _step(entries, "acceptance_rate").count == 4
 
 
 @pytest.mark.sanity
@@ -565,9 +719,12 @@ def test_terminal_truncation_and_boundary_crossing_keep_whole_steps():
     ## WRITTEN BY AI ##
     """
     entries = _compile([_phase_stats("truncated", [2], [2], 2, 2)])
-    assert len(entries) == 36
+    assert len(entries) == 42
     assert _pair(entries, "acceptance_length")[1] == 3
     assert _pair(entries, "acceptance_length", phase="reasoning")[1] == 3
     empty, pooled = _pair(entries, "acceptance_length", phase="content")
     assert empty.count == 0
     assert pooled is None
+    assert _step(entries, "acceptance_length", phase="reasoning").mean == 3
+    assert _step(entries, "acceptance_rate", phase="reasoning").mean == 100
+    assert _step(entries, "acceptance_length", phase="content").count == 0

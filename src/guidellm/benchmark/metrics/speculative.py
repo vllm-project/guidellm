@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -30,6 +31,8 @@ class _AcceptanceCounts:
     accepted: int | None
     drafted: int | None
     tails: tuple[int, ...] | None
+    step_lengths: dict[float, int] | None = None
+    step_rates: dict[float, int] | None = None
 
 
 def speculative_metric_definitions(
@@ -73,6 +76,7 @@ def speculative_metric_definitions(
         yield from _ratio_definitions(
             "acceptance_rate", "%", filters, counters, _rate_counts
         )
+        yield from _step_definitions(counters, filters)
 
         # Calculate draft position-specific acceptance ratios
         max_position = max(len(item.tails or ()) for item in counters)
@@ -126,15 +130,29 @@ def _request_counts(
         )
     ):
         histogram = None
-    phases = _phase_counts(
+    detailed = _detailed_counts(
         raw, request.output_metrics.reasoning_tokens, request.output_metrics.text_tokens
     )
-    if steps is None and accepted is None and drafted is None and phases is None:
+    if steps is None and accepted is None and drafted is None and detailed is None:
         return
-    yield None, _AcceptanceCounts(steps, accepted, drafted, _histogram_tails(histogram))
-    if phases is not None:
-        yield "reasoning", phases[0]
-        yield "content", phases[1]
+    step_lengths = detailed[0].step_lengths if detailed is not None else None
+    if histogram is not None:
+        step_lengths = {j + 1: count for j, count in enumerate(histogram) if count}
+    yield (
+        None,
+        _AcceptanceCounts(
+            steps,
+            accepted,
+            drafted,
+            _histogram_tails(histogram),
+            step_lengths,
+            detailed[0].step_rates if detailed is not None else None,
+        ),
+    )
+    if detailed is not None:
+        for phase, counts in zip(("reasoning", "content"), detailed[1:], strict=True):
+            if counts is not None:
+                yield phase, counts
 
 
 def _histogram_tails(histogram: list[int] | None) -> tuple[int, ...] | None:
@@ -148,26 +166,27 @@ def _histogram_tails(histogram: list[int] | None) -> tuple[int, ...] | None:
     return tuple(tails)
 
 
-def _phase_counts(
+def _detailed_counts(
     raw: VLLMSpeculativeDecodingMetrics,
     reasoning_tokens: int | None,
     output_tokens: int | None,
-) -> tuple[_AcceptanceCounts, _AcceptanceCounts] | None:
-    """Reconstruct whole-step attribution after one initial non-speculative token."""
+) -> (
+    tuple[_AcceptanceCounts, _AcceptanceCounts | None, _AcceptanceCounts | None] | None
+):
+    """Validate details once, with optional whole-step phase attribution."""
     accepted = raw.per_step_accepted
     drafted = raw.per_step_drafted
-    if (
-        accepted is None
-        or drafted is None
-        or len(accepted) != len(drafted)
-        or reasoning_tokens is None
-        or output_tokens is None
-        or not 0 <= reasoning_tokens <= output_tokens
-    ):
+    if accepted is None or drafted is None or len(accepted) != len(drafted):
         return None
 
+    phase_available = (
+        reasoning_tokens is not None
+        and output_tokens is not None
+        and 0 <= reasoning_tokens <= output_tokens
+    )
     # Validate details in one scan, retaining width even for empty phases.
-    histograms: list[dict[int, int]] = [{}, {}]
+    histograms: list[Counter[int]] = [Counter(), Counter()]
+    rates: list[Counter[float]] = [Counter(), Counter()]
     steps = [0, 0]
     accepted_totals = [0, 0]
     drafted_totals = [0, 0]
@@ -178,12 +197,19 @@ def _phase_counts(
             raw.num_spec_tokens is not None and num_drafted > raw.num_spec_tokens
         ):
             return None
-        phase = 0 if position < reasoning_tokens else 1
+        phase = (
+            0
+            if phase_available
+            and reasoning_tokens is not None
+            and position < reasoning_tokens
+            else 1
+        )
         steps[phase] += 1
         accepted_totals[phase] += num_accepted
         drafted_totals[phase] += num_drafted
-        histogram = histograms[phase]
-        histogram[num_accepted] = histogram.get(num_accepted, 0) + 1
+        histograms[phase][num_accepted] += 1
+        if num_drafted > 0:
+            rates[phase][100 * num_accepted / num_drafted] += 1
         max_position = max(max_position, num_drafted)
         position += num_accepted + 1
 
@@ -204,6 +230,17 @@ def _phase_counts(
             return None
         max_position = max(max_position, len(histogram_counts) - 1)
 
+    overall = _AcceptanceCounts(
+        len(accepted),
+        sum(accepted_totals),
+        sum(drafted_totals),
+        None,
+        {j + 1: count for j, count in (histograms[0] + histograms[1]).items()},
+        dict(rates[0] + rates[1]),
+    )
+    if not phase_available:
+        return overall, None, None
+
     # Server acceptance precedes terminal trimming, so output_tokens must not
     # truncate counters or shift the reconstructed step-start offsets.
     phases = [
@@ -214,10 +251,52 @@ def _phase_counts(
             _histogram_tails(
                 [histograms[phase].get(j, 0) for j in range(max_position + 1)]
             ),
+            {j + 1: count for j, count in histograms[phase].items()},
+            dict(rates[phase]),
         )
         for phase in (0, 1)
     ]
-    return phases[0], phases[1]
+    return overall, phases[0], phases[1]
+
+
+def _step_definitions(
+    counters: list[_AcceptanceCounts], filters: tuple[MetricFilter, ...]
+) -> Iterator[MetricDefinition]:
+    for family, units, histograms in (
+        ("acceptance_length", "tokens/step", [item.step_lengths for item in counters]),
+        ("acceptance_rate", "%", [item.step_rates for item in counters]),
+    ):
+        available = [histogram for histogram in histograms if histogram is not None]
+        if not available:
+            continue
+        name = f"speculative_decoding.per_step_{family}"
+        yield MetricDefinition(
+            metric_key(name, filters),
+            partial(
+                _step_distribution, available, name=name, units=units, filters=filters
+            ),
+        )
+
+
+def _step_distribution(
+    histograms: list[dict[float, int]],
+    *,
+    name: str,
+    units: str,
+    filters: tuple[MetricFilter, ...],
+) -> DistributionMetric:
+    # Keep histogram frequencies compressed, including for summary-only responses.
+    frequencies: Counter[float] = Counter()
+    for histogram in histograms:
+        frequencies.update(histogram)
+    return DistributionMetric.from_summary(
+        DistributionSummary.from_values(
+            list(frequencies.items()), count=sum(frequencies.values())
+        ),
+        name=name,
+        units=units,
+        filters=filters,
+    )
 
 
 def _length_counts(item: _AcceptanceCounts) -> tuple[int, int] | None:

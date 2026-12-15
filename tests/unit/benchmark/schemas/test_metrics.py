@@ -125,6 +125,11 @@ def test_speculative_window_and_result_round_trip():
         metrics.metric_entries["speculative_decoding.pooled_acceptance_rate"].value
         == 50
     )
+    step_length = metrics.metric_entries[
+        "speculative_decoding.per_step_acceptance_length"
+    ]
+    assert step_length.count == 2
+    assert step_length.mean == 2
     restored = GenerativeMetrics.model_validate_json(metrics.model_dump_json())
     assert restored.metric_entries == metrics.metric_entries
     assert (
@@ -170,6 +175,9 @@ def test_phase_window_and_result_round_trip():
     outside.info.timings.request_end = outside.info.timings.resolve_end = 31
     metrics = GenerativeMetrics.compile(_make_accumulator([included, outside], 10, 20))
     entries = metrics.metric_entries
+    step_rate = entries["speculative_decoding.per_step_acceptance_rate"]
+    assert step_rate.count == 2
+    assert step_rate.mean == 50
     assert (
         entries[
             "speculative_decoding.pooled_acceptance_rate[generation_phase=reasoning]"
