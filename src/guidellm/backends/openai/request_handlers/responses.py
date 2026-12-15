@@ -35,6 +35,18 @@ from guidellm.settings import settings
 from guidellm.utils.imports import json
 
 
+def _extract_status_and_reason(
+    response: dict[str, Any], fallback_status: str | None = None
+) -> tuple[str | None, str | None]:
+    """Use the terminal event type only when the response omits a usable status."""
+    status = response.get("status")
+    if not isinstance(status, str) or not status:
+        status = fallback_status
+    details = response.get("incomplete_details") if status == "incomplete" else None
+    reason = details.get("reason") if isinstance(details, dict) else None
+    return status, reason if isinstance(reason, str) and reason else None
+
+
 @OpenAIRequestHandlerFactory.register("/v1/responses")
 class ResponsesRequestHandler(OpenAIRequestHandler):
     """
@@ -49,6 +61,8 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
         self.streaming_texts: list[str] = []
         self.streaming_usage: dict[str, int | dict[str, int]] | None = None
         self.streaming_response_id: str | None = None
+        self.streaming_response_status: str | None = None
+        self.streaming_incomplete_reason: str | None = None
         # Accumulated function_call items keyed by output_index, used to
         # reconstruct tool_calls on GenerationResponse after streaming.
         self.streaming_tool_calls: dict[int, ToolCall] = {}
@@ -431,10 +445,13 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             output_metrics, len(tool_calls) if tool_calls else 0, text
         )
 
+        status, reason = _extract_status_and_reason(response)
         return GenerationResponse(
             request_id=request.request_id,
             request_args=arguments.model_dump_json(),
             response_id=response.get("id"),
+            response_status=status,
+            response_incomplete_reason=reason,
             text=text,
             reasoning_text=reasoning_text,
             tool_calls=tool_calls,
@@ -445,7 +462,7 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
     def compile_streaming(
         self, request: GenerationRequest, arguments: GenerationRequestArguments
     ) -> GenerationResponse:
-        return _compile_streaming_response(
+        response = _compile_streaming_response(
             request,
             arguments,
             self.streaming_texts,
@@ -456,6 +473,9 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             self.extract_metrics,
             streaming_reasoning_texts=self.streaming_reasoning_texts,
         )
+        response.response_status = self.streaming_response_status
+        response.response_incomplete_reason = self.streaming_incomplete_reason
+        return response
 
     def post_validation(self, response: GenerationResponse) -> None:
         """Reject responses with no text, tool calls, or output tokens."""
@@ -673,6 +693,11 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             resp = data.get("response") or {}
             if event_type == "response.failed":
                 _check_streaming_error(resp)
+            self.streaming_response_status, self.streaming_incomplete_reason = (
+                _extract_status_and_reason(
+                    resp, fallback_status=event_type.removeprefix("response.")
+                )
+            )
             usage = resp.get("usage")
             if usage:
                 self.streaming_usage = usage

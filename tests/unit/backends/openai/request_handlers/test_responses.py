@@ -20,6 +20,7 @@ from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
     GenerationResponse,
+    RequestInfo,
     ToolCall,
     ToolCallFunction,
     UsageMetrics,
@@ -627,6 +628,84 @@ class TestResponsesRequestHandler:
         assert response.text == expected_text
         assert response.input_metrics.text_tokens == expected_input_tokens
         assert response.output_metrics.text_tokens == expected_output_tokens
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("event_type", "status"),
+        [
+            (None, "incomplete"),
+            ("response.incomplete", None),
+            ("response.completed", "incomplete"),
+        ],
+    )
+    def test_incomplete_response_stats(
+        self, valid_instances, generation_request, event_type, status
+    ):
+        """Keep the provider's incomplete reason alongside a completed request.
+
+        ## WRITTEN BY AI ##
+        """
+        handler = valid_instances
+        args = handler.format(generation_request, stream=event_type is not None)
+        payload = {
+            "id": "resp_partial",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 10, "output_tokens": 2},
+        }
+        if status:
+            payload["status"] = status
+        if event_type:
+            handler.add_streaming_line(
+                'data: {"type":"response.output_text.delta","delta":"Partial"}'
+            )
+            event = {"type": event_type, "response": payload}
+            assert handler.add_streaming_line("data: " + json.dumps(event)) is None
+            response = handler.compile_streaming(generation_request, args)
+        else:
+            payload["output"] = [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "Partial"}],
+                }
+            ]
+            response = handler.compile_non_streaming(generation_request, args, payload)
+
+        info = RequestInfo(request_id=generation_request.request_id, status="completed")
+        info.timings.resolve_start = 1.0
+        info.timings.resolve_end = 2.0
+        stats = response.compile_stats(generation_request, info).model_dump(mode="json")
+        assert stats["info"]["status"] == "completed"
+        assert stats["response_status"] == "incomplete"
+        assert stats["response_incomplete_reason"] == "max_output_tokens"
+        assert stats["response_id"] == "resp_partial"
+        assert stats["output"] == "Partial"
+        assert stats["output_metrics"]["text_tokens"] == 2
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize("status", ["completed", None])
+    def test_response_stats_omit_missing_fields(
+        self, valid_instances, generation_request, status
+    ):
+        """Omit absent provider metadata from both serialized models.
+
+        ## WRITTEN BY AI ##
+        """
+        handler = valid_instances
+        payload = {"status": status} if status else {}
+        response = handler.compile_non_streaming(
+            generation_request, handler.format(generation_request), payload
+        )
+        info = RequestInfo(request_id=generation_request.request_id, status="completed")
+        info.timings.resolve_start = 1.0
+        info.timings.resolve_end = 2.0
+        stats = response.compile_stats(generation_request, info)
+        for model in (response, stats):
+            dumped = model.model_dump(mode="json")
+            assert "response_incomplete_reason" not in dumped
+            if status is None:
+                assert "response_status" not in dumped
+            else:
+                assert dumped["response_status"] == status
 
     @pytest.mark.regression
     @pytest.mark.parametrize(
