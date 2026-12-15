@@ -7,7 +7,11 @@ import pytest
 
 from guidellm.benchmark.outputs.csv import GenerativeBenchmarkerCSV
 from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
-from guidellm.benchmark.schemas.metrics import GenerativeMetrics, SLOAttainmentSummary
+from guidellm.benchmark.schemas.metrics import (
+    GenerativeAudioMetricsSummary,
+    GenerativeMetrics,
+    SLOAttainmentSummary,
+)
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.scheduler import ConcurrentStrategy, ThroughputStrategy
 from guidellm.schemas import (
@@ -361,6 +365,7 @@ async def test_finalize_aligns_columns_in_written_csv(tmp_path: Path):
         "_add_server_throughput_metrics",
         "_add_slo_attainment_metrics",
         "_add_modality_metrics",
+        "_add_audio_summary_metrics",
         "_add_scheduler_info",
         "_add_runtime_info",
         "_add_warnings",
@@ -388,6 +393,82 @@ async def test_finalize_aligns_columns_in_written_csv(tmp_path: Path):
     data_rows = rows[3:]
     assert data_rows[0] == ["a1", ""]
     assert data_rows[1] == ["a2", "b2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.regression
+async def test_finalize_exports_audio_frames_metrics_and_summary(
+    tmp_path: Path,
+) -> None:
+    """Check Frames labeling, audio measurements, and aggregate CSV fields.
+
+    :param tmp_path: Temporary directory for the generated CSV.
+    :return: None.
+    :raises AssertionError: If an exported field or value differs.
+    :raises OSError: If the CSV cannot be written.
+    ## WRITTEN BY AI ##
+    """
+    stats = GenerativeRequestStats(
+        request_id="audio-csv",
+        info=RequestInfo(
+            request_id="audio-csv",
+            status="completed",
+            timings=RequestTimings(
+                request_start=1,
+                request_end=2,
+                resolve_end=2,
+                first_audio_iteration=1.1,
+            ),
+        ),
+        input_metrics=UsageMetrics(audio_tokens=5, audio_seconds=10),
+        output_metrics=UsageMetrics(
+            audio_tokens=7,
+            audio_samples=2400,
+            audio_seconds=0.1,
+            audio_bytes=4800,
+            audio_ttfp_ms=100,
+            audio_rtf=0.5,
+            audio_underrun_seconds=0.02,
+            audio_continuity_ok=1,
+        ),
+    )
+    benchmark = make_benchmark(
+        strategy=ConcurrentStrategy(streams=1),
+        rps=1.0,
+        tps=0.0,
+    )
+    audio = GenerativeAudioMetricsSummary.compile([stats], [], [])
+    audio.audio_throughput = 0.01
+    audio.aggregate_rtf = 0.5
+    benchmark.metrics.audio = audio
+
+    path = await GenerativeBenchmarkerCSV(output_path=tmp_path / "audio.csv").finalize(
+        report(benchmark)
+    )
+    rows = list(csv.reader(path.open()))
+    columns = {
+        (group, name, units): value
+        for group, name, units, value in zip(*rows, strict=True)
+    }
+
+    assert float(columns[("Audio Frames", "Successful Output", "Mean")]) == 2400
+    assert float(
+        columns[("Audio Seconds", "Successful Output", "Mean")]
+    ) == pytest.approx(0.1)
+    assert float(columns[("Audio TTFP (ms)", "Successful Output", "Mean")]) == 100
+    assert float(columns[("Audio RTF", "Successful Output", "Mean")]) == 0.5
+    assert float(
+        columns[("Audio Underrun (seconds)", "Successful Output", "Mean")]
+    ) == pytest.approx(0.02)
+    assert (
+        float(columns[("Audio Continuity OK rate (0-1)", "Successful Output", "Mean")])
+        == 1
+    )
+    assert columns[("Audio Summary", "Generated Output Audio", "Sec")] == "0.1"
+    assert float(
+        columns[("Audio Summary", "Audio Throughput", "audio sec / wall sec")]
+    ) == pytest.approx(0.01)
+    assert float(columns[("Audio Summary", "Aggregate RTF", "Ratio")]) == 0.5
 
 
 @pytest.mark.asyncio

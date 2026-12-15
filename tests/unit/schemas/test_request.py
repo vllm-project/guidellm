@@ -384,6 +384,68 @@ class TestGenerationRequestArguments:
             },
         }
 
+    @pytest.mark.regression
+    def test_json_dump_masks_secret_headers(self):
+        """Test credential header values are masked in JSON output only."""
+        headers = {
+            "Authorization": "Bearer sk-secret",
+            "X-Api-Key": "key-secret",
+            "Cookie": "session=abc",
+            "X-Trace-Id": "trace-1",
+        }
+        instance = GenerationRequestArguments(headers=headers)
+
+        dumped = instance.model_dump(mode="json")["headers"]
+        assert dumped == {
+            "Authorization": "**********",
+            "X-Api-Key": "**********",
+            "Cookie": "**********",
+            "X-Trace-Id": "trace-1",
+        }
+        json_text = instance.model_dump_json()
+        assert "sk-secret" not in json_text
+        assert "key-secret" not in json_text
+        assert "trace-1" in json_text
+
+        assert instance.model_dump()["headers"] == headers
+        assert instance.headers == headers
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("name", "masked"),
+        [
+            ("Authorization", True),
+            ("Proxy-Authorization", True),
+            ("api-key", True),
+            ("X-Auth-Token", True),
+            ("Set-Cookie", True),
+            ("X-Client-Secret", True),
+            ("X-Password", True),
+            ("X-Credential", True),
+            ("Content-Type", False),
+            ("User-Agent", False),
+            ("X-Request-Id", False),
+            ("Accept", False),
+        ],
+    )
+    def test_json_dump_secret_header_names(self, name: str, masked: bool):
+        """Test which header names are treated as credentials."""
+        instance = GenerationRequestArguments(headers={name: "value-1"})
+
+        dumped = instance.model_dump(mode="json")["headers"][name]
+
+        assert dumped == ("**********" if masked else "value-1")
+
+    @pytest.mark.regression
+    def test_model_combine_keeps_secret_header_values(self):
+        """Test model_combine merges the real header values, not the mask."""
+        base = GenerationRequestArguments(body={"prompt": "hi"})
+        extras = GenerationRequestArguments(headers={"X-Api-Key": "key-secret"})
+
+        result = base.model_combine(extras)
+
+        assert result.headers == {"X-Api-Key": "key-secret"}
+
 
 class TestUsageMetrics:
     """Test cases for UsageMetrics model."""
@@ -391,9 +453,10 @@ class TestUsageMetrics:
     @pytest.fixture(
         params=[
             {},
+            {"unclassified_total_tokens": 125},
             {"text_tokens": 100, "text_words": 50},
             {"image_tokens": 200, "image_count": 5, "image_pixels": 1024},
-            {"audio_tokens": 150, "audio_seconds": 30.5},
+            {"audio_tokens": 150, "audio_samples": 2400, "audio_seconds": 30.5},
             {
                 "video_tokens": 75,
                 "video_frames": 300,
@@ -409,6 +472,7 @@ class TestUsageMetrics:
         ],
         ids=[
             "empty",
+            "unclassified_total",
             "text_metrics",
             "image_metrics",
             "audio_metrics",
@@ -444,6 +508,7 @@ class TestUsageMetrics:
             "video_frames",
             "video_seconds",
             "video_bytes",
+            "unclassified_total_tokens",
             "audio_tokens",
             "audio_samples",
             "audio_seconds",
@@ -478,6 +543,7 @@ class TestUsageMetrics:
             "video_frames",
             "video_seconds",
             "video_bytes",
+            "unclassified_total_tokens",
             "audio_tokens",
             "audio_samples",
             "audio_seconds",
@@ -515,6 +581,7 @@ class TestUsageMetrics:
         assert metrics.text_tokens is None
         assert metrics.image_tokens is None
         assert metrics.video_tokens is None
+        assert metrics.unclassified_total_tokens is None
         assert metrics.audio_tokens is None
 
     @pytest.mark.smoke
@@ -526,6 +593,7 @@ class TestUsageMetrics:
         assert metrics.image_tokens is None
         assert metrics.audio_tokens is None
         assert metrics.video_tokens is None
+        assert metrics.unclassified_total_tokens is None
 
     @pytest.mark.smoke
     @pytest.mark.parametrize(
@@ -544,7 +612,19 @@ class TestUsageMetrics:
                 },
                 200,
             ),
+            ({"audio_tokens": 37}, 37),
             ({"image_tokens": 50, "video_tokens": 25}, 75),
+            ({"unclassified_total_tokens": 100}, 100),
+            ({"text_tokens": 40, "unclassified_total_tokens": 100}, 40),
+            ({"audio_tokens": 0, "unclassified_total_tokens": 120}, 0),
+            (
+                {
+                    "text_tokens": 40,
+                    "audio_tokens": 60,
+                    "unclassified_total_tokens": 999,
+                },
+                100,
+            ),
         ],
         ids=[
             "no_tokens",
@@ -552,7 +632,12 @@ class TestUsageMetrics:
             "text_only",
             "text_and_image",
             "all_modalities",
+            "audio_only",
             "image_and_video",
+            "unclassified_fallback",
+            "known_text_takes_precedence",
+            "known_zero_audio_takes_precedence",
+            "known_modalities_sum_takes_precedence",
         ],
     )
     def test_total_tokens_property(self, metrics_kwargs, expected_total):

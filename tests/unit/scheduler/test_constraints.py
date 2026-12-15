@@ -281,7 +281,7 @@ class TestUnserializableConstraintInitializer:
     def test_call_raises(self, valid_instances):
         """Test that calling constraint raises RuntimeError."""
         instance, _ = valid_instances
-        state = SchedulerState(node_id=0, num_processes=1, start_time=0.0)
+        state = SchedulerState(node_id=0, num_processes=1, start_scheduling_time=0.0)
         request = RequestInfo(
             request_id="test_request",
             status="pending",
@@ -362,7 +362,7 @@ class TestMaxNumberConstraint:
 
         for num_requests in range(0, int(constructor_args["count"]) * 2 + 1, 1):
             state = SchedulerState(
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=num_requests,
                 processed_requests=num_requests,
                 errored_requests=0,
@@ -498,7 +498,7 @@ class TestMinNumberConstraint:
 
         for num_requests in range(0, int(constructor_args["count"]) * 2 + 1, 1):
             state = SchedulerState(
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=num_requests,
                 processed_requests=num_requests,
                 errored_requests=0,
@@ -518,7 +518,7 @@ class TestMinNumberConstraint:
         """
         constraint = MinNumberConstraint(args=MinRequestsConstraintArgs(count=10))
         state = SchedulerState(
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             created_requests=15,
             processed_requests=5,
         )
@@ -538,7 +538,7 @@ class TestMinNumberConstraint:
         """
         constraint = MinNumberConstraint(args=MinRequestsConstraintArgs(count=10))
         state = SchedulerState(
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             created_requests=15,
             processed_requests=15,
         )
@@ -624,6 +624,39 @@ class TestMinNumberConstraint:
 class TestMaxDurationConstraint:
     """Test the MaxDurationConstraint implementation."""
 
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("start_requests_time", "expected_start"),
+        [(None, -5.0), (0.0, 0.0), (20.0, 20.0)],
+    )
+    def test_duration_uses_effective_start(
+        self, mocker, start_requests_time, expected_start
+    ):
+        """
+        Stop at the duration budget measured from the effective benchmark start.
+
+        ## WRITTEN BY AI ##
+        """
+        constraint = MaxDurationConstraint(args=MaxDurationConstraintArgs(seconds=10))
+        state = SchedulerState(
+            start_scheduling_time=-5.0, start_requests_time=start_requests_time
+        )
+        mocker.patch(
+            "guidellm.scheduler.constraints.request.time.time",
+            side_effect=[expected_start + 9.0, expected_start + 10.0],
+        )
+
+        running = constraint(state, None)
+        assert running.request_processing == "continue"
+        assert running.progress.remaining_duration == 1.0
+        assert running.progress.stop_time is None
+        assert running.metadata["start_time"] == expected_start
+
+        stopped = constraint(state, None)
+        assert stopped.request_processing == "stop_local"
+        assert stopped.progress.remaining_duration == 0.0
+        assert stopped.progress.stop_time == expected_start + 10.0
+
     @pytest.fixture(params=[{"seconds": 2.0}, {"seconds": 1}, {"seconds": 0.5}])
     def valid_instances(self, request):
         constructor_args = request.param
@@ -685,7 +718,7 @@ class TestMaxDurationConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=step + 1,
                 processed_requests=step,
             )
@@ -855,7 +888,7 @@ class TestMaxErrorsConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=created_requests,
                 processed_requests=processed_requests,
                 errored_requests=num_errors,
@@ -1039,7 +1072,7 @@ class TestMaxErrorRateConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=request_num + 1,
                 processed_requests=request_num + 1,
             )
@@ -1236,7 +1269,7 @@ class TestMaxGlobalErrorRateConstraint:
             state = SchedulerState(
                 node_id=0,
                 num_processes=1,
-                start_time=start_time,
+                start_scheduling_time=start_time,
                 created_requests=processed_requests + 10,
                 processed_requests=processed_requests,
                 errored_requests=total_errors,
@@ -1394,7 +1427,7 @@ class TestConstraintsInitializerFactory:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             created_requests=5,
             processed_requests=5,
         )
@@ -1414,7 +1447,7 @@ class TestConstraintsInitializerFactory:
         state_exceeded = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=start_time,
+            start_scheduling_time=start_time,
             created_requests=15,
             processed_requests=15,
         )
@@ -1434,7 +1467,9 @@ class TestConstraintNoneRequest:
         """
         constraint = MaxDurationConstraint(args=MaxDurationConstraintArgs(seconds=1.0))
         start_time = time.time() - 5.0
-        state = SchedulerState(node_id=0, num_processes=1, start_time=start_time)
+        state = SchedulerState(
+            node_id=0, num_processes=1, start_scheduling_time=start_time
+        )
         action = constraint(state, None)
         assert action.request_queuing == "stop"
         assert action.request_processing == "stop_local"
@@ -1449,7 +1484,7 @@ class TestConstraintNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             created_requests=3,
             processed_requests=3,
         )
@@ -1467,7 +1502,7 @@ class TestConstraintNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             created_requests=3,
             processed_requests=3,
         )
@@ -1485,7 +1520,7 @@ class TestConstraintNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             errored_requests=5,
         )
         action = constraint(state, None)
@@ -1504,7 +1539,7 @@ class TestConstraintNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             processed_requests=0,
         )
         constraint(state, None)
@@ -1522,7 +1557,7 @@ class TestConstraintNoneRequest:
         state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
             processed_requests=10,
             errored_requests=1,
         )

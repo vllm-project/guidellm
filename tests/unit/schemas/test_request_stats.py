@@ -10,10 +10,72 @@ from pydantic import ValidationError
 from guidellm.schemas import (
     GenerativeRequestStats,
     RequestInfo,
+    RequestTimings,
     StandardBaseDict,
     UsageMetrics,
 )
 from tests.unit.testing_utils import async_timeout
+
+
+def test_audio_rtf_uses_measured_value_or_request_latency_fallback():
+    """Prefer an explicit audio RTF and derive it from request latency otherwise.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    timings = RequestTimings(request_start=1, request_end=5, resolve_end=5)
+    stats = GenerativeRequestStats(
+        request_id="audio-rtf",
+        info=RequestInfo(request_id="audio-rtf", status="completed", timings=timings),
+        input_metrics=UsageMetrics(),
+        output_metrics=UsageMetrics(audio_seconds=2),
+    )
+
+    assert stats.audio_rtf == 2
+
+    stats.output_metrics.audio_rtf = 0.5
+    assert stats.audio_rtf == 0.5
+
+
+@pytest.mark.parametrize(
+    ("audio_seconds", "stored_rtf", "expected_rtf"),
+    [
+        (0, 0.5, 0.5),
+        (-1, 0.5, 0.5),
+        (0, None, None),
+        (-1, None, None),
+    ],
+)
+def test_audio_rtf_respects_stored_value_for_invalid_duration(
+    audio_seconds: float,
+    stored_rtf: float | None,
+    expected_rtf: float | None,
+) -> None:
+    """Check stored RTF precedence and invalid-duration handling.
+
+    :param audio_seconds: Zero or negative generated-audio duration.
+    :param stored_rtf: Explicit RTF value, or None when absent.
+    :param expected_rtf: Expected result from the computed audio_rtf property.
+    :return: None.
+    :raises AssertionError: If the computed RTF does not match the expected value.
+    ## WRITTEN BY AI ##
+    """
+    timings = RequestTimings(request_start=1, request_end=5, resolve_end=5)
+    stats = GenerativeRequestStats(
+        request_id="audio-rtf-invalid-duration",
+        info=RequestInfo(
+            request_id="audio-rtf-invalid-duration",
+            status="completed",
+            timings=timings,
+        ),
+        input_metrics=UsageMetrics(),
+        output_metrics=UsageMetrics(
+            audio_seconds=audio_seconds,
+            audio_rtf=stored_rtf,
+        ),
+    )
+
+    assert stats.audio_rtf == expected_rtf
 
 
 class TestGenerativeRequestStats:
@@ -232,6 +294,11 @@ class TestGenerativeRequestStats:
             "time_to_first_token_ms": expected_time_to_first_ms,
             "time_per_output_token_ms": expected_time_per_output_ms,
             "inter_token_latency_ms": expected_inter_token_ms,
+            "interactivity": (
+                None
+                if expected_inter_token_ms is None or expected_inter_token_ms <= 0
+                else 1.0 / (expected_inter_token_ms / 1000.0)
+            ),
             "tokens_per_second": expected_tokens_per_sec,
             "output_tokens_per_second": expected_output_tokens_per_sec,
             "iter_tokens_per_iteration": expected_iter_tokens_per_iter,
@@ -290,6 +357,7 @@ class TestGenerativeRequestStats:
             "output_tokens_per_iteration",
             "time_to_last_round_trip_ms",
             "avg_round_trip_time_ms",
+            "interactivity",
         ):
             assert hasattr(GenerativeRequestStats, prop_name)
 
@@ -374,6 +442,7 @@ class TestGenerativeRequestStats:
             "first_token_iteration",
             "last_token_iteration",
             "token_iterations",
+            "interactivity",
         ):
             got = getattr(instance, key)
             exp = expected[key]

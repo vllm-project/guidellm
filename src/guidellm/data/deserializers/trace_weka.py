@@ -51,8 +51,8 @@ from guidellm.data.schemas.conversation_graph_data import (
     ConversationTurnData,
 )
 from guidellm.logger import logger
-from guidellm.scheduler.schemas import HistoryContext
 from guidellm.schemas import TurnType
+from guidellm.schemas.conversation import HistoryContext
 from guidellm.schemas.data.deserializers import (
     DEFAULT_SYNTHETIC_TOOLS,
     WEKATraceFormatArgs,

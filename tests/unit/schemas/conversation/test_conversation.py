@@ -7,16 +7,23 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from guidellm.scheduler.schemas import (
+from guidellm import schemas
+from guidellm.schemas import (
+    GenerationRequest,
+    RequestInfo,
+    RequestSettings,
+    conversation,
+)
+from guidellm.schemas.conversation import (
     ConversationEdge,
     ConversationGraph,
     ConversationNode,
+    generative,
 )
-from guidellm.scheduler.schemas.conversation_graph import (
+from guidellm.schemas.conversation.generative import (
     GenerativeConversationGraph,
     GenerativeConversationNode,
 )
-from guidellm.schemas import GenerationRequest, RequestInfo, RequestSettings
 
 
 class TestConversationGraphValidation:
@@ -395,3 +402,16 @@ class TestConversationGraphSubgraphForNodes:
         """
         with pytest.raises(ValueError, match="Unknown node IDs"):
             branched_graph.subgraph_for_nodes({"main_0", "missing_node"})
+
+
+def test_public_conversation_schemas_are_exported_at_package_root():
+    """
+    Every conversation schema is available from guidellm.schemas with identity.
+
+    ## WRITTEN BY AI ##
+    """
+    for name in conversation.__all__:
+        assert getattr(schemas, name) is getattr(conversation, name)
+
+    for name in generative.__all__:
+        assert getattr(schemas, name) is getattr(generative, name)

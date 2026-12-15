@@ -10,8 +10,8 @@ import contextlib
 import json
 from typing import Any
 
+import httpx2_respx
 import pytest
-import respx
 from pydantic import ValidationError
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -22,12 +22,14 @@ from guidellm.schemas import GenerationRequest, RequestInfo, RequestTimings
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from tests.unit.testing_utils import wait_until
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.fixture(autouse=True)
 def _patch_pcm16_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Avoid torchcodec decode in unit tests; handler chunks audio in format()."""
     monkeypatch.setattr(
-        "guidellm.backends.openai.request_handlers.pcm16_append_b64_chunks",
+        "guidellm.backends.openai.request_handlers.realtime.pcm16_append_b64_chunks",
         lambda *a, **k: ["YWFhYQ=="],
     )
 
@@ -523,8 +525,10 @@ async def test_excessive_ignored_events_raises(
 
 
 @pytest.mark.asyncio
-async def test_available_models_parses_response(httpx2_mock: respx.Router) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(
+async def test_available_models_parses_response(
+    respx_mock: httpx2_respx.Router,
+) -> None:
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(
         json={"data": [{"id": "a"}, {"id": "b"}]}
     )
     be = _make_ws_backend(
@@ -538,9 +542,9 @@ async def test_available_models_parses_response(httpx2_mock: respx.Router) -> No
 
 @pytest.mark.asyncio
 async def test_resolve_raises_when_no_model_and_empty_catalog(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
     be = _make_ws_backend(
         target="http://127.0.0.1:9",
         model="",
@@ -651,6 +655,46 @@ def test_openai_websocket_backend_args_invalid_request_format_rejected() -> None
         OpenAIWebSocketBackendArgs(
             target="http://localhost:8000",
             request_format="nope",
+        )
+
+
+@pytest.mark.sanity
+def test_openai_websocket_backend_args_reads_api_key_file(tmp_path) -> None:
+    """## WRITTEN BY AI ##"""
+    key_file = tmp_path / "api_key"
+    key_file.write_text("  sk-ws-secret\n", encoding="utf-8")
+
+    args = OpenAIWebSocketBackendArgs(
+        target="http://localhost:8000", api_key_file=key_file
+    )
+
+    assert args.api_key is not None
+    assert args.api_key.get_secret_value() == "sk-ws-secret"
+    assert "sk-ws-secret" not in json.dumps(args.model_dump(mode="json"))
+    assert OpenAIWebSocketBackend(args)._build_headers() == {
+        "Authorization": "Bearer sk-ws-secret"
+    }
+
+
+@pytest.mark.sanity
+def test_openai_websocket_backend_args_api_key_file_errors(tmp_path) -> None:
+    """## WRITTEN BY AI ##"""
+    key_file = tmp_path / "api_key"
+    key_file.write_text("sk-ws-secret", encoding="utf-8")
+    with pytest.raises(ValidationError, match="api_key_file") as exc_info:
+        OpenAIWebSocketBackendArgs(
+            target="http://localhost:8000", api_key="x", api_key_file=key_file
+        )
+    assert "sk-ws-secret" not in str(exc_info.value)
+
+    missing = tmp_path / "missing"
+    with pytest.raises(ValidationError, match=str(missing)):
+        OpenAIWebSocketBackendArgs(target="http://localhost:8000", api_key_file=missing)
+
+    key_file.write_text("\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match=str(key_file)):
+        OpenAIWebSocketBackendArgs(
+            target="http://localhost:8000", api_key_file=key_file
         )
 
 

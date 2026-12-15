@@ -25,13 +25,12 @@ from typing import Generic
 
 from guidellm.scheduler.constraints import Constraint, ConstraintInitializer
 from guidellm.scheduler.schemas import (
-    DatasetIterT,
     RequestT,
     ResponseT,
     SchedulerState,
 )
 from guidellm.scheduler.strategies import SchedulingStrategy
-from guidellm.schemas import RequestInfo
+from guidellm.schemas import DatasetIterT, RequestInfo
 from guidellm.settings import settings
 from guidellm.utils.mixins import InfoMixin
 

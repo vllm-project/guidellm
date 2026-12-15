@@ -34,9 +34,10 @@ class TraceDataArgs(DataArgs):
         default="duration",
         description=(
             "Optional column for how long each request ran, in seconds. "
-            "schedule_turn=idle_gap keeps the idle gap after this duration. "
-            "When the column is absent, idle_gap treats each request "
-            "as instantaneous."
+            "Used by schedule_turn=idle_gap and concurrent-session packing. "
+            "When the column is absent, idle_gap treats each request as "
+            "instantaneous and single-request sessions cannot be packed. "
+            "WEKA defaults to 'api_time'."
         ),
     )
     conversation_id_column: str | None = Field(
@@ -71,7 +72,20 @@ class TraceDataArgs(DataArgs):
         description=(
             "Pack sessions so at least this many overlap during steady state. "
             "The first N sessions start together; each later session starts as soon "
-            "as session i-N ends, but never later than its original start."
+            "as session i-N ends on the idle-gap critical path (recorded request "
+            "durations), but never later than its original start. Single-request "
+            "sessions without a duration column are not pulled together."
+        ),
+    )
+    max_concurrent_sessions: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Delay sessions so at most this many overlap during steady state. "
+            "Each session after the first N starts when session i-N finishes on "
+            "the idle-gap critical path (recorded request durations), but never "
+            "earlier than its original start. Requires recorded durations; "
+            "single-request sessions without a duration column are left in place."
         ),
     )
     time_scale: float = Field(
@@ -81,6 +95,17 @@ class TraceDataArgs(DataArgs):
             "Scale factor applied to relative timestamps after wait and pack caps. "
             "1.0 preserves original timing; values above 1.0 stretch intervals; "
             "values below 1.0 compress them."
+        ),
+    )
+    calculate_requeue_delay: bool = Field(
+        default=True,
+        description=(
+            "Calculate each turn's requeue_delay from the trace timeline: the gap "
+            "between the next turn's start and the latest recorded parent end "
+            "(timestamp + duration), stored on the parent turn so the DAG gates "
+            "its children. Used by think-time profiles such as users and "
+            "concurrent; the replay profile ignores it. Emitted only when "
+            "positive. Set false to leave trace turns with no dataset think time."
         ),
     )
     copies: int = Field(
@@ -103,6 +128,21 @@ class TraceDataArgs(DataArgs):
             "interpolate, and values above 1 add a gap."
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_concurrent_session_bounds(self) -> TraceDataArgs:
+        """Reject min concurrent above max when both are set."""
+        min_sessions = self.min_concurrent_sessions
+        max_sessions = self.max_concurrent_sessions
+        if (
+            min_sessions is not None
+            and max_sessions is not None
+            and min_sessions > max_sessions
+        ):
+            raise ValueError(
+                "min_concurrent_sessions cannot be greater than max_concurrent_sessions"
+            )
+        return self
 
     @model_validator(mode="after")
     def merge_kwargs(self):
