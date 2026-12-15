@@ -7,6 +7,7 @@ import pytest
 from guidellm.utils.secrets import (
     MASKED_VALUE,
     is_secret_name,
+    mask_query_params,
     mask_request_kwargs,
     mask_secret_values,
     mask_url_credentials,
@@ -111,3 +112,68 @@ def test_mask_request_kwargs_masks_url_headers_and_params():
 @pytest.mark.parametrize("value", [None, True, False, "/health"])
 def test_mask_request_kwargs_ignores_non_dicts(value):
     assert mask_request_kwargs(value) == value
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("user:dummy-password@localhost:8000", "user:**********@localhost:8000"),
+        (
+            "user:pw@localhost:8000/v1?api_key=k&x=1",
+            "user:**********@localhost:8000/v1?api_key=**********&x=1",
+        ),
+        ("localhost:8000/v1", "localhost:8000/v1"),
+        ("localhost:8000", "localhost:8000"),
+        ("user@localhost:8000", "user@localhost:8000"),
+    ],
+)
+def test_mask_url_credentials_scheme_less(url: str, expected: str):
+    assert mask_url_credentials(url) == expected
+
+
+@pytest.mark.smoke
+def test_mask_query_params_forms():
+    pairs = [("api_key", "k1"), ("api_key", "k2"), ("api-version", "2024")]
+    assert mask_query_params(pairs) == [
+        ("api_key", MASKED_VALUE),
+        ("api_key", MASKED_VALUE),
+        ("api-version", "2024"),
+    ]
+    assert pairs[0] == ("api_key", "k1")
+    assert mask_query_params("api_key=k&x=1") == "api_key=**********&x=1"
+    assert mask_query_params("x=1&y=2") == "x=1&y=2"
+    assert mask_query_params({"token": "t", "x": 1}) == {"token": MASKED_VALUE, "x": 1}
+    assert mask_query_params(None) is None
+    assert mask_query_params([]) == []
+
+
+@pytest.mark.smoke
+def test_mask_request_kwargs_masks_auth_cookies_and_param_forms():
+    class _Auth:
+        pass
+
+    probe = {
+        "url": "http://localhost/health",
+        "params": [("api_key", "dummy-key"), ("x", "1")],
+        "headers": [("Authorization", "Bearer t")],
+        "auth": ("user", "dummy-password"),
+        "cookies": {"session": "dummy-cookie"},
+        "timeout": 5,
+    }
+    masked = mask_request_kwargs(probe)
+    assert masked["params"] == [("api_key", MASKED_VALUE), ("x", "1")]
+    assert masked["headers"] == [("Authorization", MASKED_VALUE)]
+    assert masked["auth"] == ("user", MASKED_VALUE)
+    assert masked["cookies"] == {"session": MASKED_VALUE}
+    assert masked["timeout"] == 5
+    assert probe["auth"] == ("user", "dummy-password")
+    assert probe["cookies"] == {"session": "dummy-cookie"}
+
+    other = mask_request_kwargs(
+        {"params": "api_key=dummy-key", "auth": _Auth(), "cookies": [("s", "c")]}
+    )
+    assert other["params"] == "api_key=**********"
+    assert other["auth"] == MASKED_VALUE
+    assert other["cookies"] == [("s", MASKED_VALUE)]
+    assert mask_request_kwargs({"auth": None})["auth"] is None

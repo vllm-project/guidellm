@@ -850,3 +850,34 @@ def test_info_and_json_dump_mask_target_credentials() -> None:
     assert be.validate_backend is not None
     assert be.validate_backend["url"].startswith("http://user:url-secret@")
     assert be.validate_backend["headers"] == {"X-Api-Key": "header-secret"}
+
+
+@pytest.mark.regression
+def test_info_and_json_dump_mask_probe_auth_cookies_and_param_forms() -> None:
+    """Probe auth, cookies and list/str params stay out of info and JSON dumps."""
+    be = _make_ws_backend(
+        target="user:url-secret@127.0.0.1:8000",
+        model="m",
+        validate_backend={
+            "url": "http://127.0.0.1:8000/health",
+            "params": [("api_key", "param-secret"), ("api_key", "param-secret-2")],
+            "auth": ("user", "auth-secret"),
+            "cookies": {"session": "cookie-secret"},
+        },
+    )
+
+    dumped = be._args.model_dump(mode="json")
+    info = be.info
+    assert dumped["target"] == "user:**********@127.0.0.1:8000"
+    assert info["target"] == "user:**********@127.0.0.1:8000"
+    for text in (json.dumps(dumped), json.dumps(info)):
+        for secret in ("url-secret", "param-secret", "auth-secret", "cookie-secret"):
+            assert secret not in text
+    assert info["validate_backend"]["params"] == [
+        ("api_key", "**********"),
+        ("api_key", "**********"),
+    ]
+
+    assert be.validate_backend is not None
+    assert be.validate_backend["auth"] == ("user", "auth-secret")
+    assert be.validate_backend["cookies"] == {"session": "cookie-secret"}

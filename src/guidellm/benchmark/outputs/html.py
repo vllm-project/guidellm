@@ -262,8 +262,11 @@ def _build_header(
     *,
     has_multi_turn: bool,
 ) -> dict[str, Any]:
-    # JSON mode applies the backend's credential masking to the target URL
-    backend_config = report.config.spec.backend.model_dump(mode="json")
+    # JSON mode applies the backend's credential masking to the target URL; only
+    # the target is dumped so other fields (e.g. an auth object) need not be JSON
+    backend_config = report.config.spec.backend.model_dump(
+        mode="json", include={"target"}
+    )
     target = _nonempty_str(backend_config.get("target")) or "N/A"
     profile_kind = report.config.spec.profile.kind or "N/A"
 
