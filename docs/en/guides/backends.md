@@ -128,6 +128,8 @@ The same field can be set in a scenario file (`spec.backend.api_key_file`) or wi
 
 `api_key_file` is only an alternative way to set `api_key`: the file is read once, when the backend arguments are processed, and only the resulting `api_key` is kept. Configurations written by `guidellm config` and reports saved after a run therefore contain the masked `api_key`, not the file path, and must be given the key again (with `api_key` or `api_key_file`) before they are reused.
 
+Credentials passed in other places are masked the same way in reports and console output: the values of `extras.headers` and `extras.params` entries whose names contain `auth`, `cookie`, `credential`, `key`, `password`, `secret`, or `token` (case-insensitive), and a password or matching query parameter in the `target` URL. The requests themselves still carry the real values.
+
 > [!IMPORTANT]\
 > For security, avoid hardcoding API keys in scripts. Consider using environment variables or secure credential management tools when passing API keys via `--backend`.
 

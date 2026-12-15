@@ -247,6 +247,21 @@ def test_header_model_prefers_resolved_backend_info():
     assert view["header"]["model"] == "Qwen/Qwen3-0.6B"
 
 
+@pytest.mark.regression
+def test_header_target_masks_url_password():
+    """The header target hides a password given in the backend target URL."""
+    scenario = _scenario()
+    scenario.spec.backend.target = "http://user:url-secret@localhost:8000"
+    report = _report(
+        _make_benchmark(strategy=ConcurrentStrategy(streams=4), rps=2.0, tps=50.0),
+        scenario=scenario,
+    )
+
+    view = build_report_view(report)
+
+    assert view["header"]["target"] == "http://user:**********@localhost:8000"
+
+
 @pytest.mark.sanity
 def test_build_report_view_multi_turn():
     """

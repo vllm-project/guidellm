@@ -16,6 +16,7 @@ from pydantic import Field, computed_field, field_serializer
 
 from guidellm.schemas.base.base import StandardBaseDict, StandardBaseModel
 from guidellm.utils.dict import deep_update
+from guidellm.utils.secrets import mask_secret_values
 
 TurnType = Literal[
     "standard",
@@ -30,18 +31,6 @@ __all__ = [
     "TurnType",
     "UsageMetrics",
 ]
-
-
-_SECRET_HEADER_PARTS = (
-    "auth",
-    "cookie",
-    "credential",
-    "key",
-    "password",
-    "secret",
-    "token",
-)
-_MASKED_VALUE = "**********"
 
 
 class GenerationRequestArguments(StandardBaseDict):
@@ -105,17 +94,23 @@ class GenerationRequestArguments(StandardBaseDict):
         :param headers: Request headers to serialize
         :return: Headers with credential values replaced by a mask
         """
-        if not headers:
-            return headers
+        return mask_secret_values(headers)  # type: ignore[return-value]
 
-        return {
-            name: (
-                _MASKED_VALUE
-                if any(part in name.lower() for part in _SECRET_HEADER_PARTS)
-                else value
-            )
-            for name, value in headers.items()
-        }
+    @field_serializer("params", when_used="json")
+    def _mask_secret_params(
+        self, params: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        """
+        Mask the values of credential query parameters in JSON output.
+
+        Some gateways take the key as a query parameter (``?api_key=...``)
+        instead of a header. Uses the same name matching as the headers, and
+        Python-mode dumps keep the real values for the sent request.
+
+        :param params: Query parameters to serialize
+        :return: Query parameters with credential values replaced by a mask
+        """
+        return mask_secret_values(params)
 
     def model_combine(
         self, additional: GenerationRequestArguments | dict[str, Any]

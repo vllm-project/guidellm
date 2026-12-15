@@ -819,3 +819,34 @@ async def test_resolve_records_round_trip_timings_done_only() -> None:
     assert t.last_request_sent is not None
     assert t.token_received_count == 1
     assert t.token_received_sum > 0
+
+
+@pytest.mark.regression
+def test_info_and_json_dump_mask_target_credentials() -> None:
+    """A password in the target URL stays out of backend info and JSON dumps."""
+    target = "http://user:url-secret@127.0.0.1:8000"
+    be = _make_ws_backend(
+        target=target,
+        model="m",
+        validate_backend={
+            "url": "http://user:url-secret@127.0.0.1:8000/health",
+            "headers": {"X-Api-Key": "header-secret"},
+        },
+    )
+
+    dumped = be._args.model_dump(mode="json")
+    assert dumped["target"] == "http://user:**********@127.0.0.1:8000"
+    info = be.info
+    assert info["target"] == "http://user:**********@127.0.0.1:8000"
+    assert info["validate_backend"]["url"] == (
+        "http://user:**********@127.0.0.1:8000/health"
+    )
+    assert info["validate_backend"]["headers"] == {"X-Api-Key": "**********"}
+    for text in (json.dumps(dumped), json.dumps(info)):
+        assert "url-secret" not in text
+        assert "header-secret" not in text
+
+    assert be._args.target == target
+    assert be.validate_backend is not None
+    assert be.validate_backend["url"].startswith("http://user:url-secret@")
+    assert be.validate_backend["headers"] == {"X-Api-Key": "header-secret"}
