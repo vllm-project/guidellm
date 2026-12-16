@@ -24,6 +24,7 @@ from sanic.request import Request
 from sanic.response import HTTPResponse, ResponseStream
 from transformers import AutoTokenizer
 
+from guidellm.mock_server.metrics import build_request_metrics
 from guidellm.mock_server.models import (
     ChatCompletionChoice,
     ChatCompletionsRequest,
@@ -207,9 +208,8 @@ class ChatCompletionsHandler:
         :return: Complete HTTP response with generated completion data
         """
         # TTFT delay
-        await asyncio.sleep(
-            sample_number(self.config.ttft_ms, self.config.ttft_ms_std) / 1000.0
-        )
+        ttft_ms = sample_number(self.config.ttft_ms, self.config.ttft_ms_std)
+        await asyncio.sleep(ttft_ms / 1000.0)
 
         # Token counts
         prompt_text = self.tokenizer.apply_chat_template(
@@ -298,6 +298,15 @@ class ChatCompletionsHandler:
                 payload["usage"]["completion_tokens"] = 0
                 payload["usage"]["total_tokens"] = prompt_tokens_count
 
+        metrics = build_request_metrics(
+            self.config,
+            int(completion_tokens_count),
+            ttft_ms,
+            itl_delay,
+            streamed_content=False,
+        )
+        if metrics is not None:
+            payload["metrics"] = metrics
         return response.json(payload)
 
     async def _handle_stream(
@@ -321,9 +330,8 @@ class ChatCompletionsHandler:
             completion_id = f"chatcmpl-{uuid.uuid4().hex[:29]}"
 
             # TTFT delay
-            await asyncio.sleep(
-                sample_number(self.config.ttft_ms, self.config.ttft_ms_std) / 1000.0
-            )
+            ttft_ms = sample_number(self.config.ttft_ms, self.config.ttft_ms_std)
+            await asyncio.sleep(ttft_ms / 1000.0)
 
             # Token counts
             prompt_text = self.tokenizer.apply_chat_template(
@@ -354,23 +362,41 @@ class ChatCompletionsHandler:
                 completion_tokens_count = 0
 
             if is_tool_call:
-                await self._stream_tool_call(
-                    stream_response,
-                    req,
-                    completion_id,
-                    prompt_tokens_count,
-                    completion_tokens_count,
-                    prompt_tokens_details,
+                generation_time_ms = await self._stream_tool_call(
+                    stream_response, req, completion_id
                 )
             else:
-                await self._stream_content(
-                    stream_response,
-                    req,
-                    completion_id,
-                    prompt_tokens_count,
-                    completion_tokens_count,
-                    prompt_tokens_details,
+                generation_time_ms = await self._stream_content(
+                    stream_response, req, completion_id, completion_tokens_count
                 )
+
+            # Send usage if requested
+            if req.stream_options and req.stream_options.include_usage:
+                usage_data: dict[str, Any] = {
+                    "prompt_tokens": prompt_tokens_count,
+                    "completion_tokens": completion_tokens_count,
+                    "total_tokens": prompt_tokens_count + completion_tokens_count,
+                }
+                if prompt_tokens_details is not None:
+                    usage_data["prompt_tokens_details"] = prompt_tokens_details
+                usage_chunk = {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": int(time.time()),
+                    "model": req.model,
+                    "choices": [],
+                    "usage": usage_data,
+                }
+                metrics = build_request_metrics(
+                    self.config,
+                    completion_tokens_count,
+                    ttft_ms,
+                    generation_time_ms,
+                    streamed_content=not is_tool_call and completion_tokens_count > 0,
+                )
+                if metrics is not None:
+                    usage_chunk["metrics"] = metrics
+                await stream_response.write(f"data: {json.dumps(usage_chunk)}\n\n")
 
             # End stream
             await stream_response.write("data: [DONE]\n\n")
@@ -390,17 +416,17 @@ class ChatCompletionsHandler:
         stream_response,
         req,
         completion_id,
-        prompt_tokens,
         completion_tokens_count,
-        prompt_tokens_details=None,
-    ):
+    ) -> float:
         """Stream text content tokens with ITL delays."""
         tokens = create_fake_tokens_str(completion_tokens_count, self.tokenizer)
         delays_iter = iter(times_generator(self.config.itl_ms, self.config.itl_ms_std))
 
+        generation_time_ms = 0.0
         for index, token in enumerate(tokens):
             if index > 0:
                 itl_delay = next(delays_iter)
+                generation_time_ms += itl_delay
                 await asyncio.sleep(itl_delay / 1000.0)
 
             chunk_data = {
@@ -464,38 +490,18 @@ class ChatCompletionsHandler:
         }
         await stream_response.write(f"data: {json.dumps(final_chunk)}\n\n")
 
-        # Send usage if requested
-        if req.stream_options and req.stream_options.include_usage:
-            usage_data: dict[str, Any] = {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens_count,
-                "total_tokens": prompt_tokens + completion_tokens_count,
-            }
-            if prompt_tokens_details is not None:
-                usage_data["prompt_tokens_details"] = prompt_tokens_details
-            usage_chunk = {
-                "id": completion_id,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": req.model,
-                "choices": [],
-                "usage": usage_data,
-            }
-            await stream_response.write(f"data: {json.dumps(usage_chunk)}\n\n")
+        return generation_time_ms
 
     async def _stream_tool_call(
         self,
         stream_response,
         req,
         completion_id,
-        prompt_tokens,
-        completion_tokens_count,
-        prompt_tokens_details=None,
-    ):
+    ) -> float:
         """Stream tool call deltas matching the OpenAI streaming tool call format.
 
         Emits: first chunk with tool call id/name, argument chunks with ITL
-        delays, final chunk with finish_reason="tool_calls", and optional usage.
+        delays, final chunk with finish_reason="tool_calls".
         """
         tool_calls = self._build_tool_calls(req)
         tool_call = tool_calls[0]
@@ -537,8 +543,10 @@ class ChatCompletionsHandler:
         await stream_response.write(f"data: {json.dumps(first_chunk)}\n\n")
 
         # Argument chunks with ITL delays
+        generation_time_ms = 0.0
         for arg_piece in arg_chunks:
             itl_delay = next(delays_iter)
+            generation_time_ms += itl_delay
             await asyncio.sleep(itl_delay / 1000.0)
 
             arg_chunk = {
@@ -579,21 +587,4 @@ class ChatCompletionsHandler:
         }
         await stream_response.write(f"data: {json.dumps(final_chunk)}\n\n")
 
-        # Send usage if requested
-        if req.stream_options and req.stream_options.include_usage:
-            usage_data: dict[str, Any] = {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens_count,
-                "total_tokens": prompt_tokens + completion_tokens_count,
-            }
-            if prompt_tokens_details is not None:
-                usage_data["prompt_tokens_details"] = prompt_tokens_details
-            usage_chunk = {
-                "id": completion_id,
-                "object": "chat.completion.chunk",
-                "created": int(time.time()),
-                "model": req.model,
-                "choices": [],
-                "usage": usage_data,
-            }
-            await stream_response.write(f"data: {json.dumps(usage_chunk)}\n\n")
+        return generation_time_ms

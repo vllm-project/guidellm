@@ -108,6 +108,10 @@ class TestMockServerConfig:
         assert config.itl_ms_std == 0.0
         assert config.output_tokens == 128
         assert config.output_tokens_std == 0.0
+        assert config.enable_per_request_metrics is False
+        assert config.per_request_spec_decode_metrics == "none"
+        assert config.num_speculative_tokens == 3
+        assert config.spec_acceptance == [0, 1, 3, 2]
         assert config.fail_after_requests is None
         assert config.max_concurrent_requests is None
         assert config.log_request_received is False
@@ -139,6 +143,11 @@ class TestMockServerConfig:
             ("port", "not_int"),
             ("request_latency", "not_float"),
             ("output_tokens", "not_int"),
+            ("enable_per_request_metrics", "not_bool"),
+            ("per_request_spec_decode_metrics", "invalid"),
+            ("num_speculative_tokens", 0),
+            ("spec_acceptance", []),
+            ("spec_acceptance", [1, -1]),
         ],
     )
     def test_invalid_initialization_values(self, field, value):
