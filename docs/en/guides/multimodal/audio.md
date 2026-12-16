@@ -20,6 +20,8 @@ Next, either on the same instance or another machine that can reach your server 
 pip install guidellm[audio,recommended]
 ```
 
+Audio support also needs FFmpeg installed on that machine. See the multimodal [prerequisites](index.md#prerequisites).
+
 Finally, ensure you have a dataset with supported audio files for benchmarking. GuideLLM can handle audio data from Hugging Face datasets, local files, URLs, etc. For the examples below, we’ll use the `openslr/librispeech_asr` dataset.
 
 ## Processing Options
