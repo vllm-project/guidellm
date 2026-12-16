@@ -6,8 +6,10 @@ Unit tests for guidellm.data.loaders.torch module.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import pytest
-from datasets import Dataset
+from datasets import Dataset, IterableDataset
 
 from guidellm.data.deserializers.synthetic_audio import SyntheticAudioDataset
 from guidellm.data.loaders.loader import DataLoaderRegistry
@@ -102,6 +104,67 @@ def _column(rows: list, index: int = 0, name: str = "text") -> list:
 def _epoch_rows(iterator: DatasetsIterator, epoch: int) -> list:
     iterator.set_epoch(epoch)
     return list(iterator)
+
+
+FAILING_ROW = "row03"
+
+
+def _rows_until_read_fails(good_rows: int) -> Iterator[dict[str, str]]:
+    for text in ROWS[:good_rows]:
+        yield {"text": text}
+    raise RuntimeError("row cannot be read")
+
+
+def _reject_failing_row(items: list[dict]) -> list[dict]:
+    if items[0]["dataset"]["text"] == FAILING_ROW:
+        raise ValueError(f"cannot process {FAILING_ROW}")
+    return items
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("good_rows", [0, 2])
+def test_loader_reports_rows_loaded_before_a_dataset_read_fails(good_rows):
+    """The sample shortfall error must count the rows that did load when
+    reading the next row from a dataset fails.
+
+    ## WRITTEN BY AI ##
+    """
+    dataset = IterableDataset.from_generator(
+        _rows_until_read_fails, gen_kwargs={"good_rows": good_rows}
+    )
+
+    with pytest.raises(
+        ValueError, match=f"Requested 5 samples, but only {good_rows} available"
+    ):
+        DatasetsIterator(
+            datasets=[dataset], data_samples=5, preprocessors=[], finalizer=list
+        )
+
+
+@pytest.mark.regression
+def test_loader_does_not_count_a_row_that_fails_preprocessing():
+    """A row that fails preprocessing doesn't count toward ``samples``: the
+    loader reads on to fill the cache, and reports the rows it got when the
+    dataset runs out first.
+
+    ## WRITTEN BY AI ##
+    """
+    iterator = DatasetsIterator(
+        datasets=[Dataset.from_dict({"text": ROWS[:6]})],
+        data_samples=4,
+        preprocessors=[_reject_failing_row],
+        finalizer=list,
+    )
+
+    assert _column(list(iterator)) == ["row00", "row01", "row02", "row04"]
+
+    with pytest.raises(ValueError, match="Requested 5 samples, but only 4 available"):
+        DatasetsIterator(
+            datasets=[Dataset.from_dict({"text": ROWS[:5]})],
+            data_samples=5,
+            preprocessors=[_reject_failing_row],
+            finalizer=list,
+        )
 
 
 @pytest.mark.regression
