@@ -119,12 +119,6 @@ def _load_ws_event(raw: str) -> dict[str, Any]:
     return parsed
 
 
-def _json_text(obj: Any) -> str:
-    """Serialize *obj* to a JSON string (handles orjson bytes transparently)."""
-    raw = json.dumps(obj)
-    return raw.decode("utf-8") if isinstance(raw, bytes) else raw
-
-
 @Backend.register("openai_websocket")
 class OpenAIWebSocketBackend(Backend):
     """
@@ -400,21 +394,21 @@ class OpenAIWebSocketBackend(Backend):
                     raise RuntimeError(
                         f"Expected session.created, got {first_event.get('type')!r}"
                     )
-                await ws.send(_json_text(session_update))
+                await ws.send(json.dumps(session_update))
                 _record_request_sent(request_info)
                 for b64_chunk in chunks:
                     await ws.send(
-                        _json_text(
+                        json.dumps(
                             {"type": "input_audio_buffer.append", "audio": b64_chunk}
                         )
                     )
                     _record_request_sent(request_info)
                 await ws.send(
-                    _json_text({"type": "input_audio_buffer.commit", "final": False})
+                    json.dumps({"type": "input_audio_buffer.commit", "final": False})
                 )
                 _record_request_sent(request_info)
                 await ws.send(
-                    _json_text({"type": "input_audio_buffer.commit", "final": True})
+                    json.dumps({"type": "input_audio_buffer.commit", "final": True})
                 )
                 _record_request_sent(request_info)
 

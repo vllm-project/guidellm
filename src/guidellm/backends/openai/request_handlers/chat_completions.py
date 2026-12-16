@@ -369,8 +369,7 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         :attr:`settings.default_synthetic_tool_response`.
 
         :param tool_calls: The tool call objects from the prior assistant response.
-        :param tool_response_columns: Per-tool-call response content from the
-            dataset, which may be ``str`` or ``bytes`` (orjson).
+        :param tool_response_columns: Per-tool-call response content from the dataset.
         :return: List of tool-role message dicts ready to append to messages.
         """
         messages: list[dict[str, Any]] = []
@@ -378,16 +377,10 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             # The OpenAI spec allows the server to do multiple tool calls.
             # If the quantity of calls exceeds those in the dataset, inject the
             # default synthetic tool response.
-            raw_content = (
+            content = (
                 tool_response_columns[idx]
                 if idx < len(tool_response_columns)
                 else settings.default_synthetic_tool_response
-            )
-            # The project JSON utils can return bytes or string; ensure string.
-            content = (
-                raw_content.decode("utf-8")
-                if isinstance(raw_content, bytes)
-                else raw_content
             )
             messages.append(
                 {

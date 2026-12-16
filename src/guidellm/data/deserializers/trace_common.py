@@ -6,7 +6,6 @@ requested input_length for replay benchmarks."""
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol
@@ -43,6 +42,7 @@ from guidellm.data.schemas.conversation_graph_data import (
 )
 from guidellm.logger import logger
 from guidellm.schemas.data.deserializers import TraceDataArgs
+from guidellm.utils.imports import json
 from guidellm.utils.registry import RegistryMixin
 
 __all__ = [
