@@ -80,37 +80,22 @@ class GenerationRequestArguments(StandardBaseDict):
         ),
     )
 
-    @field_serializer("headers", when_used="json")
-    def _mask_secret_headers(
-        self, headers: dict[str, str] | None
-    ) -> dict[str, str] | None:
-        """
-        Mask the values of credential headers in JSON output.
-
-        Matches the masking of ``api_key`` so reports and logs do not store
-        tokens passed as headers. Python-mode dumps keep the real values,
-        since ``model_combine`` uses them to build the sent request.
-
-        :param headers: Request headers to serialize
-        :return: Headers with credential values replaced by a mask
-        """
-        return mask_secret_values(headers)  # type: ignore[return-value]
-
-    @field_serializer("params", when_used="json")
-    def _mask_secret_params(
-        self, params: dict[str, Any] | None
+    @field_serializer("headers", "params", when_used="json")
+    def _mask_secret_values(
+        self, values: dict[str, Any] | None
     ) -> dict[str, Any] | None:
         """
-        Mask the values of credential query parameters in JSON output.
+        Mask the values of credential headers and query parameters in JSON output.
 
-        Some gateways take the key as a query parameter (``?api_key=...``)
-        instead of a header. Uses the same name matching as the headers, and
-        Python-mode dumps keep the real values for the sent request.
+        Matches the masking of ``api_key`` so reports and logs do not store
+        tokens passed as headers or as query parameters (``?api_key=...``).
+        Python-mode dumps keep the real values, since ``model_combine`` uses
+        them to build the sent request.
 
-        :param params: Query parameters to serialize
-        :return: Query parameters with credential values replaced by a mask
+        :param values: Request headers or query parameters to serialize
+        :return: The values with credential entries replaced by a mask
         """
-        return mask_secret_values(params)
+        return mask_secret_values(values)
 
     def model_combine(
         self, additional: GenerationRequestArguments | dict[str, Any]

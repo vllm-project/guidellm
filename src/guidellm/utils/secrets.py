@@ -77,19 +77,13 @@ def mask_url_credentials(url: Any) -> Any:
     if not isinstance(url, str) or not url:
         return url
 
-    if "://" not in url:
-        # Scheme-less targets such as ``user:pass@host:8000`` are accepted by
-        # the backends, which add ``http://`` before parsing; do the same and
-        # strip it again so the original spelling is kept.
-        masked = mask_url_credentials(f"{_SCHEMELESS_PREFIX}{url}")
-        return (
-            url
-            if masked == f"{_SCHEMELESS_PREFIX}{url}"
-            else masked.removeprefix(_SCHEMELESS_PREFIX)
-        )
+    # Scheme-less targets such as ``user:pass@host:8000`` are accepted by the
+    # backends, which add ``http://`` before parsing; do the same and strip it
+    # again at the end so the original spelling is kept.
+    scheme_less = "://" not in url
 
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(f"{_SCHEMELESS_PREFIX}{url}" if scheme_less else url)
         password = parts.password
     except ValueError:
         return url
@@ -107,7 +101,8 @@ def mask_url_credentials(url: Any) -> Any:
     if netloc == parts.netloc and query == parts.query:
         return url
 
-    return urlunsplit(parts._replace(netloc=netloc, query=query))
+    masked = urlunsplit(parts._replace(netloc=netloc, query=query))
+    return masked.removeprefix(_SCHEMELESS_PREFIX) if scheme_less else masked
 
 
 def _mask_query_string(query: str) -> str:
