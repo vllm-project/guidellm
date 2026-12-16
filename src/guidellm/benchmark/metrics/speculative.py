@@ -33,6 +33,9 @@ class _AcceptanceCounts:
     tails: tuple[int, ...] | None
     step_lengths: dict[float, int] | None = None
     step_rates: dict[float, int] | None = None
+    verified: int | None = None
+    step_verification_lengths: dict[float, int] | None = None
+    step_verified_rates: dict[float, int] | None = None
 
 
 def speculative_metric_definitions(
@@ -76,6 +79,21 @@ def speculative_metric_definitions(
         yield from _ratio_definitions(
             "acceptance_rate", "%", filters, counters, _rate_counts
         )
+        if any(item.verified is not None for item in counters):
+            yield from _ratio_definitions(
+                "verified_acceptance_rate",
+                "%",
+                filters,
+                counters,
+                _verified_rate_counts,
+            )
+            yield from _ratio_definitions(
+                "verification_length",
+                "tokens/step",
+                filters,
+                counters,
+                _verification_length_counts,
+            )
         yield from _step_definitions(counters, filters)
 
         # Calculate draft position-specific acceptance ratios
@@ -104,7 +122,7 @@ def speculative_metric_definitions(
 def _request_counts(
     request: GenerativeRequestStats,
 ) -> Iterator[tuple[str | None, _AcceptanceCounts]]:
-    """Validate one request's counters without modifying its captured response."""
+    """Interpret schema-validated counters"""
     raw = (
         request.response_metrics.speculative_decoding
         if request.response_metrics is not None
@@ -115,25 +133,20 @@ def _request_counts(
     steps = raw.num_spec_steps
     accepted = raw.num_accepted_draft_tokens
     drafted = raw.num_draft_tokens
-    if accepted is not None and (
-        (drafted is not None and accepted > drafted) or (steps == 0 and accepted > 0)
-    ):
-        accepted = None
+    verified = raw.num_verified_draft_tokens
     histogram = raw.acceptance_histogram
-    if not (
-        histogram
-        and steps is not None
-        and sum(histogram) == steps
-        and (
-            accepted is None
-            or sum(j * count for j, count in enumerate(histogram)) == accepted
-        )
-    ):
-        histogram = None
     detailed = _detailed_counts(
         raw, request.output_metrics.reasoning_tokens, request.output_metrics.text_tokens
     )
-    if steps is None and accepted is None and drafted is None and detailed is None:
+    if (
+        steps is None
+        and accepted is None
+        and drafted is None
+        and verified is None
+        and histogram is None
+        and raw.per_step_verified is None
+        and detailed is None
+    ):
         return
     step_lengths = detailed[0].step_lengths if detailed is not None else None
     if histogram is not None:
@@ -147,6 +160,15 @@ def _request_counts(
             _histogram_tails(histogram),
             step_lengths,
             detailed[0].step_rates if detailed is not None else None,
+            verified,
+            (
+                detailed[0].step_verification_lengths
+                if detailed is not None
+                else dict(Counter[float](raw.per_step_verified))
+                if raw.per_step_verified is not None
+                else None
+            ),
+            detailed[0].step_verified_rates if detailed is not None else None,
         ),
     )
     if detailed is not None:
@@ -173,30 +195,26 @@ def _detailed_counts(
 ) -> (
     tuple[_AcceptanceCounts, _AcceptanceCounts | None, _AcceptanceCounts | None] | None
 ):
-    """Validate details once, with optional whole-step phase attribution."""
+    """Summarize detailed counters with optional whole-step phase attribution."""
     accepted = raw.per_step_accepted
     drafted = raw.per_step_drafted
-    if accepted is None or drafted is None or len(accepted) != len(drafted):
+    verified = raw.per_step_verified
+    if accepted is None:
         return None
 
-    phase_available = (
-        reasoning_tokens is not None
-        and output_tokens is not None
-        and 0 <= reasoning_tokens <= output_tokens
-    )
-    # Validate details in one scan, retaining width even for empty phases.
+    phase_available = reasoning_tokens is not None and output_tokens is not None
+    # Interpret details in one scan, retaining width even for empty phases.
     histograms: list[Counter[int]] = [Counter(), Counter()]
     rates: list[Counter[float]] = [Counter(), Counter()]
+    verified_rates: list[Counter[float]] = [Counter(), Counter()]
+    verification_lengths: list[Counter[float]] = [Counter(), Counter()]
     steps = [0, 0]
     accepted_totals = [0, 0]
     drafted_totals = [0, 0]
+    verified_totals = [0, 0]
     position = 1  # Zero-based offset after the initial non-speculative token.
     max_position = raw.num_spec_tokens or 0
-    for num_accepted, num_drafted in zip(accepted, drafted, strict=True):
-        if num_accepted > num_drafted or (
-            raw.num_spec_tokens is not None and num_drafted > raw.num_spec_tokens
-        ):
-            return None
+    for index, num_accepted in enumerate(accepted):
         phase = (
             0
             if phase_available
@@ -206,37 +224,37 @@ def _detailed_counts(
         )
         steps[phase] += 1
         accepted_totals[phase] += num_accepted
-        drafted_totals[phase] += num_drafted
         histograms[phase][num_accepted] += 1
-        if num_drafted > 0:
-            rates[phase][100 * num_accepted / num_drafted] += 1
-        max_position = max(max_position, num_drafted)
+        max_position = max(max_position, num_accepted)
+        if drafted is not None:
+            num_drafted = drafted[index]
+            drafted_totals[phase] += num_drafted
+            if num_drafted > 0:
+                rates[phase][100 * num_accepted / num_drafted] += 1
+            max_position = max(max_position, num_drafted)
+        if verified is not None:
+            num_verified = verified[index]
+            verified_totals[phase] += num_verified
+            verification_lengths[phase][num_verified] += 1
+            if num_verified > 0:
+                verified_rates[phase][100 * num_accepted / num_verified] += 1
         position += num_accepted + 1
 
-    for reported, observed in (
-        (raw.num_spec_steps, len(accepted)),
-        (raw.num_accepted_draft_tokens, sum(accepted_totals)),
-        (raw.num_draft_tokens, sum(drafted_totals)),
-    ):
-        if reported is not None and reported != observed:
-            return None
-
     if raw.acceptance_histogram is not None:
-        histogram_counts = raw.acceptance_histogram
-        if sum(histogram_counts) != len(accepted) or any(
-            count != histograms[0].get(j, 0) + histograms[1].get(j, 0)
-            for j, count in enumerate(histogram_counts)
-        ):
-            return None
-        max_position = max(max_position, len(histogram_counts) - 1)
+        max_position = max(max_position, len(raw.acceptance_histogram) - 1)
 
     overall = _AcceptanceCounts(
         len(accepted),
         sum(accepted_totals),
-        sum(drafted_totals),
+        sum(drafted_totals) if drafted is not None else None,
         None,
         {j + 1: count for j, count in (histograms[0] + histograms[1]).items()},
-        dict(rates[0] + rates[1]),
+        dict(rates[0] + rates[1]) if drafted is not None else None,
+        sum(verified_totals) if verified is not None else None,
+        dict(verification_lengths[0] + verification_lengths[1])
+        if verified is not None
+        else None,
+        dict(verified_rates[0] + verified_rates[1]) if verified is not None else None,
     )
     if not phase_available:
         return overall, None, None
@@ -247,12 +265,15 @@ def _detailed_counts(
         _AcceptanceCounts(
             steps[phase],
             accepted_totals[phase],
-            drafted_totals[phase],
+            drafted_totals[phase] if drafted is not None else None,
             _histogram_tails(
                 [histograms[phase].get(j, 0) for j in range(max_position + 1)]
             ),
             {j + 1: count for j, count in histograms[phase].items()},
-            dict(rates[phase]),
+            dict(rates[phase]) if drafted is not None else None,
+            verified_totals[phase] if verified is not None else None,
+            dict(verification_lengths[phase]) if verified is not None else None,
+            dict(verified_rates[phase]) if verified is not None else None,
         )
         for phase in (0, 1)
     ]
@@ -265,6 +286,16 @@ def _step_definitions(
     for family, units, histograms in (
         ("acceptance_length", "tokens/step", [item.step_lengths for item in counters]),
         ("acceptance_rate", "%", [item.step_rates for item in counters]),
+        (
+            "verification_length",
+            "tokens/step",
+            [item.step_verification_lengths for item in counters],
+        ),
+        (
+            "verified_acceptance_rate",
+            "%",
+            [item.step_verified_rates for item in counters],
+        ),
     ):
         available = [histogram for histogram in histograms if histogram is not None]
         if not available:
@@ -309,6 +340,18 @@ def _rate_counts(item: _AcceptanceCounts) -> tuple[int, int] | None:
     if item.accepted is None or item.drafted is None:
         return None
     return 100 * item.accepted, item.drafted
+
+
+def _verified_rate_counts(item: _AcceptanceCounts) -> tuple[int, int] | None:
+    if item.accepted is None or item.verified is None:
+        return None
+    return 100 * item.accepted, item.verified
+
+
+def _verification_length_counts(item: _AcceptanceCounts) -> tuple[int, int] | None:
+    if item.verified is None or item.steps is None:
+        return None
+    return item.verified, item.steps
 
 
 def _position_counts(

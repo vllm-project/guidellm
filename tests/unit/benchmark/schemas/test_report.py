@@ -22,12 +22,19 @@ from tests.unit.benchmark.schemas.test_metrics import (
 @pytest.mark.regression
 @pytest.mark.parametrize("format_", ["json", "yaml"])
 @pytest.mark.parametrize("available", [True, False])
-def test_registered_metrics_report_round_trip(tmp_path, mocker, format_, available):
+@pytest.mark.parametrize("verified", [True, False])
+def test_registered_metrics_report_round_trip(
+    tmp_path, mocker, format_, available, verified
+):
     """Persist concrete payloads, null identities, legacy fields, and schema version.
 
     ## WRITTEN BY AI ##
     """
     requests = [_phase_stats("phase", [0, 0], [2, 2], 0, 3)] if available else []
+    if available and verified:
+        raw_metrics = requests[0].response_metrics.speculative_decoding
+        raw_metrics.num_verified_draft_tokens = 3
+        raw_metrics.per_step_verified = [1, 2]
     metrics = GenerativeMetrics.compile(_make_accumulator(requests, 10, 20))
     benchmark = make_benchmark(strategy=ConcurrentStrategy(streams=1), rps=1, tps=10)
     benchmark.metrics = metrics
@@ -89,6 +96,25 @@ def test_registered_metrics_report_round_trip(tmp_path, mocker, format_, availab
             ("draft_position", "2"),
         ]
         assert entries[position_key].count == 0
+        if verified:
+            assert (
+                entries["speculative_decoding.pooled_verified_acceptance_rate"].value
+                == 0
+            )
+            assert (
+                entries["speculative_decoding.pooled_verification_length"].value == 1.5
+            )
+            assert (
+                entries["speculative_decoding.per_step_verification_length"].count == 2
+            )
+            assert (
+                entries[
+                    "speculative_decoding.pooled_verification_length[generation_phase=reasoning]"
+                ]
+                is None
+            )
+        else:
+            assert not any("verifi" in key for key in entries)
     else:
         assert not restored.benchmarks[0].metrics.metric_entries
     compile_.assert_not_called()

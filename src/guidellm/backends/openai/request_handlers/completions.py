@@ -274,6 +274,7 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
                 #       multiple different response formats
                 self.response_metrics = VLLMRequestMetrics.model_validate(metrics)
             except ValidationError as e:
+                self.response_metrics = None
                 logger.warning("Failed to parse vLLM metrics: {}", e)
 
         choices = response.get("choices", [])

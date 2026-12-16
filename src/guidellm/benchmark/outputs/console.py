@@ -720,6 +720,8 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
                 ("Output", "content"),
                 ("Total", None),
             ):
+                # Checking the acceptance length metric is sufficient to determine
+                # whether any speculative decoding metrics were collected
                 filters = (
                     []
                     if phase_value is None

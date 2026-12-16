@@ -210,6 +210,9 @@ class TestResponseMetricsPassthrough:
                 **self.SPEC["speculative_decoding"],
                 "acceptance_histogram": [1, 0, 3],
                 "per_step_accepted": [0, 2, 2, 2],
+                "per_step_drafted": [3, 3, 3, 3],
+                "num_verified_draft_tokens": 8,
+                "per_step_verified": [1, 2, 2, 3],
                 "server_extension": "preserved",
             },
         }
@@ -240,20 +243,42 @@ class TestResponseMetricsPassthrough:
         entries = _compiled_metrics(stats)
         assert _pooled(entries, "acceptance_length") == 2.5
         assert _pooled(entries, "acceptance_rate") == 50
+        assert _pooled(entries, "verified_acceptance_rate") == 75
+        assert _pooled(entries, "verification_length") == 2
+        assert entries["speculative_decoding.per_step_verification_length"].count == 4
         for position in (1, 2):
             assert _pooled(entries, "cumulative_acceptance", position=position) == 0.75
 
     @pytest.mark.regression
-    def test_metrics_validation_failure_warns(self, logot: Logot):
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"num_spec_steps": "invalid"},
+            {"num_verified_draft_tokens": -1},
+            {"num_verified_draft_tokens": True},
+            {"per_step_verified": [2, "invalid"]},
+        ],
+    )
+    @pytest.mark.parametrize("previous_metrics", [False, True])
+    def test_metrics_validation_failure_warns(
+        self, logot: Logot, invalid, previous_metrics
+    ):
         """Warn and skip invalid known fields when parsing the backend payload.
 
         ## WRITTEN BY AI ##
         """
         handler = TextCompletionsRequestHandler()
+        if previous_metrics:
+            handler.extract_choices_and_usage({"metrics": self.SPEC})
         choices, usage = handler.extract_choices_and_usage(
             {
                 "choices": [],
-                "metrics": {"speculative_decoding": {"num_spec_steps": "invalid"}},
+                "metrics": {
+                    "speculative_decoding": {
+                        **self.SPEC["speculative_decoding"],
+                        **invalid,
+                    }
+                },
             }
         )
         assert choices == []

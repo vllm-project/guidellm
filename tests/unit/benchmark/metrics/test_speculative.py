@@ -69,7 +69,6 @@ def test_step_length_from_summary_histograms():
             _speculative_stats("short", 2, 2, 4, [1, 0, 1]),
             _speculative_stats("long", 8, 0, 16, [8, 0]),
             _speculative_stats("no-histogram", 100, 100, 200, None),
-            _speculative_stats("invalid-histogram", 2, 0, 4, [0, 0, 2]),
         ]
     )
     length = _step(entries, "acceptance_length")
@@ -87,19 +86,31 @@ def test_step_length_from_summary_histograms():
 
 
 @pytest.mark.regression
-def test_step_histograms_remain_compressed(mocker):
-    """Large summary populations require storage proportional to histogram width.
+@pytest.mark.parametrize("detailed", [False, True])
+def test_step_histograms_remain_compressed(mocker, detailed):
+    """Large step populations retain compressed acceptance and verification summaries.
 
     ## WRITTEN BY AI ##
     """
     summarize = mocker.spy(speculative.DistributionSummary, "from_values")
-    entries = _compile(
-        [_speculative_stats("large", 100_000, 200_000, 300_000, [0, 0, 100_000])]
-    )
+    request = _speculative_stats("large", 100_000, 200_000, 400_000, [0, 0, 100_000])
+    raw = request.response_metrics.speculative_decoding
+    raw.num_verified_draft_tokens = 300_000
+    if detailed:
+        raw.per_step_accepted = [2] * 100_000
+        raw.per_step_drafted = [4] * 100_000
+        raw.per_step_verified = [3] * 100_000
+    entries = _compile([request])
     length = _step(entries, "acceptance_length")
     assert length.count == 100_000
     assert length.mean == length.min == length.max == 3
     assert length.variance == 0
+    assert _pair(entries, "verification_length")[1] == 3
+    if detailed:
+        verified = _step(entries, "verification_length")
+        assert verified.count == 100_000
+        assert verified.mean == verified.min == verified.max == 3
+        assert verified.variance == 0
     assert all(len(call.args[0]) <= 4 for call in summarize.call_args_list)
 
 
@@ -273,15 +284,16 @@ def test_metric_specific_populations():
 
 
 @pytest.mark.regression
-def test_invalid_histogram_keeps_scalar_metrics():
-    """An inconsistent histogram cannot suppress valid matched scalar counters.
+def test_histogram_and_scalar_measurements_are_independent():
+    """Trust supplied histograms without reconciling their accepted totals.
 
     ## WRITTEN BY AI ##
     """
     entries = _compile([_speculative_stats("invalid", 2, 2, 4, [2, 0, 0])])
-    assert len(entries) == 4
     assert _pair(entries, "acceptance_rate")[1] == 50
     assert _pair(entries, "acceptance_length")[1] == 2
+    assert _step(entries, "acceptance_length").mean == 1
+    assert _pair(entries, "cumulative_acceptance", position=1)[1] == 0
 
 
 @pytest.mark.regression
@@ -465,12 +477,12 @@ def test_missing_payload(raw):
 @pytest.mark.regression
 @pytest.mark.parametrize("histogram", [[], [1, 0], [0, 2]])
 def test_inconsistent_histograms_preserve_scalar_ratios(histogram):
-    """Missing steps or inconsistent accepted totals invalidate positions only.
+    """Use histogram frequencies even when they differ from supplied totals.
 
     ## WRITTEN BY AI ##
     """
     entries = _compile([_speculative_stats("invalid", 2, 0, 4, histogram)])
-    assert len(entries) == 4
+    assert _step(entries, "acceptance_length").count == sum(histogram)
     assert _pair(entries, "acceptance_length")[1] == 1
     assert _pair(entries, "acceptance_rate")[1] == 0
 
@@ -497,16 +509,14 @@ def test_zero_denominators_and_unreachable_positions(steps):
 
 @pytest.mark.regression
 @pytest.mark.parametrize(("steps", "drafted"), [(0, 4), (2, 1)])
-def test_inconsistent_accepted_counter(steps, drafted):
-    """Impossible accepted counts must not become scalar measurements.
+def test_server_accepted_counters_are_not_reconciled(steps, drafted):
+    """Trust server counters while keeping division by zero undefined.
 
     ## WRITTEN BY AI ##
     """
     entries = _compile([_speculative_stats("invalid", steps, 2, drafted, None)])
-    for family in ("acceptance_length", "acceptance_rate"):
-        distribution, pooled = _pair(entries, family)
-        assert pooled is None
-        assert distribution.count == 0
+    assert _pair(entries, "acceptance_rate")[1] == 200 / drafted
+    assert _pair(entries, "acceptance_length")[1] == (1 + 2 / steps if steps else None)
 
 
 @pytest.mark.regression
@@ -563,6 +573,7 @@ def test_phase_acceptance_preserves_raw_metrics_and_replay():
         (6, 2, 4),
         (7, 2, 4),
         (11, 2.5, None),
+        (12, 2.5, None),
     ],
 )
 def test_phase_boundaries(reasoning, reasoning_length, content_length):
@@ -629,9 +640,6 @@ def test_phase_terminal_truncation_and_optional_summary():
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"per_step_accepted": None},
-        {"per_step_drafted": None},
-        {"per_step_accepted": [2, 0, 1]},
         {"per_step_accepted": [2, 0, 1, 4]},
         {"per_step_drafted": [3, 0, 2, 3]},
         {"per_step_accepted": [1, 1, 1, 3]},
@@ -643,33 +651,54 @@ def test_phase_terminal_truncation_and_optional_summary():
         {"acceptance_histogram": [0, 3, 0, 1]},
     ],
 )
-def test_inconsistent_details_preserve_overall_metrics(overrides):
-    """Invalid detailed data cannot create phases or invalidate overall ratios.
+def test_detailed_measurements_are_not_reconciled(overrides):
+    """Trust detailed measurements independently of summary and configured width.
 
     ## WRITTEN BY AI ##
     """
     overall = _compile([_detailed_request(reasoning=None, **overrides)])
     phased = _compile([_detailed_request(**overrides)])
-    assert phased == overall
-    assert all("generation_phase=" not in key for key in phased)
+    for key, value in overall.items():
+        assert phased[key] == value
     assert _pair(phased, "acceptance_length")[1] is not None
     assert _pair(phased, "acceptance_rate")[1] is not None
-    assert "speculative_decoding.per_step_acceptance_rate" not in phased
+    assert _step(phased, "acceptance_rate").count == (
+        3 if overrides.get("per_step_drafted") == [3, 0, 2, 3] else 4
+    )
+    assert (
+        sum(
+            _step(phased, "acceptance_length", phase=phase).count
+            for phase in ("reasoning", "content")
+        )
+        == 4
+    )
 
 
 @pytest.mark.regression
-@pytest.mark.parametrize(
-    ("reasoning", "output"), [(None, 11), (6, None), (-1, 11), (12, 11)]
-)
-def test_unavailable_phase_usage(reasoning, output):
-    """Missing or inconsistent usage never becomes an inferred zero reasoning count.
+@pytest.mark.parametrize("field", ["per_step_accepted", "per_step_drafted"])
+def test_missing_details_preserve_available_metrics(field):
+    """Missing arrays only omit computations that require their inputs.
 
     ## WRITTEN BY AI ##
     """
-    request = _detailed_request(reasoning=None, output=output)
-    # Negative usage is rejected at ingestion; retain the compiler's defensive
-    # coverage for request stats subsequently modified by a Python caller.
-    request.output_metrics.reasoning_tokens = reasoning
+    entries = _compile([_detailed_request(**{field: None})])
+    assert _pair(entries, "acceptance_rate")[1] == pytest.approx(200 / 3)
+    assert "speculative_decoding.per_step_acceptance_rate" not in entries
+    assert _step(entries, "acceptance_length").count == 4
+    if field == "per_step_accepted":
+        assert all("generation_phase=" not in key for key in entries)
+    else:
+        assert _pair(entries, "acceptance_length", phase="reasoning")[1] == 2
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(("reasoning", "output"), [(None, 11), (6, None)])
+def test_unavailable_phase_usage(reasoning, output):
+    """Missing usage never becomes an inferred zero reasoning count.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _detailed_request(reasoning=reasoning, output=output)
     entries = _compile([request])
     assert all("generation_phase=" not in key for key in entries)
     assert _pair(entries, "acceptance_length")[1] == 2.5
@@ -728,3 +757,210 @@ def test_terminal_truncation_and_boundary_crossing_keep_whole_steps():
     assert _step(entries, "acceptance_length", phase="reasoning").mean == 3
     assert _step(entries, "acceptance_rate", phase="reasoning").mean == 100
     assert _step(entries, "acceptance_length", phase="content").count == 0
+
+
+@pytest.mark.regression
+def test_verified_summary_pooling_and_matched_populations():
+    """Adaptive verification distinguishes both rates and each weighting scheme.
+
+    ## WRITTEN BY AI ##
+    """
+    first = _raw_request(
+        {
+            "speculative_decoding": {
+                "num_spec_steps": 1,
+                "num_accepted_draft_tokens": 6,
+                "num_draft_tokens": 16,
+                "num_verified_draft_tokens": 8,
+            }
+        }
+    )
+    second = _raw_request(
+        {
+            "speculative_decoding": {
+                "num_spec_steps": 3,
+                "num_accepted_draft_tokens": 1,
+                "num_draft_tokens": 6,
+                "num_verified_draft_tokens": 2,
+            }
+        }
+    )
+    example = _compile([first])
+    assert _pair(example, "acceptance_rate")[1] == 37.5
+    assert _pair(example, "verified_acceptance_rate")[1] == 75
+    assert _pair(example, "verification_length")[1] == 8
+    assert "speculative_decoding.per_step_verification_length" not in example
+
+    legacy = _speculative_stats("legacy", 100, 100, 200, None)
+    missing_accepted = _raw_request(
+        {"speculative_decoding": {"num_verified_draft_tokens": 1000}}
+    )
+    missing_verified = _raw_request(
+        {
+            "speculative_decoding": {
+                "num_accepted_draft_tokens": 1000,
+                "num_spec_steps": 1000,
+            }
+        }
+    )
+    entries = _compile([first, second, legacy, missing_accepted, missing_verified])
+    rate, pooled_rate = _pair(entries, "verified_acceptance_rate")
+    assert rate.count == 2
+    assert rate.mean == 62.5
+    assert pooled_rate == 70
+    assert rate.units == "%"
+    length, pooled_length = _pair(entries, "verification_length")
+    assert length.count == 2
+    assert length.mean == pytest.approx(13 / 3)
+    assert pooled_length == 2.5
+    assert length.units == "tokens/step"
+    assert not any("verifi" in key for key in _compile([legacy]))
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("summary", [True, False])
+@pytest.mark.parametrize("output", [9, 11])
+def test_verified_steps_phases_and_replay(summary, output):
+    """Verified counts share step-start phases and survive trimming and replay.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _detailed_request(
+        output=output,
+        num_verified_draft_tokens=8 if summary else None,
+        per_step_verified=[3, 1, 1, 3],
+    )
+    before = request.model_dump()
+    entries = _compile([request])
+    if summary:
+        assert _pair(entries, "verified_acceptance_rate")[1] == 75
+        assert _pair(entries, "verification_length")[1] == 2
+    else:
+        assert "speculative_decoding.verified_acceptance_rate" not in entries
+        assert "speculative_decoding.verification_length" not in entries
+    rate = _step(entries, "verified_acceptance_rate")
+    assert rate.count == 4
+    assert rate.mean == pytest.approx(200 / 3)
+    assert rate.percentiles.p95 == 100
+    length = _step(entries, "verification_length")
+    assert (length.count, length.total_sum, length.mean, length.variance) == (
+        4,
+        8,
+        2,
+        1,
+    )
+    assert length.percentiles.p50 == 1
+    assert length.percentiles.p95 == 3
+    assert _pair(entries, "verified_acceptance_rate", phase="reasoning")[1] == 60
+    assert _pair(entries, "verification_length", phase="reasoning")[1] == pytest.approx(
+        5 / 3
+    )
+    assert _pair(entries, "verified_acceptance_rate", phase="content")[1] == 100
+    assert _pair(entries, "verification_length", phase="content")[1] == 3
+    assert _step(entries, "verification_length", phase="reasoning").total_sum == 5
+    assert _step(entries, "verification_length", phase="content").total_sum == 3
+    assert request.model_dump() == before
+    restored = GenerativeRequestStats.model_validate_json(request.model_dump_json())
+    assert _compile([restored]) == entries
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("verified", [[], [0, 0], [0, 2]])
+def test_verified_zero_denominators_and_empty_phases(verified):
+    """Zero verification counts are length observations but undefined rate inputs.
+
+    ## WRITTEN BY AI ##
+    """
+    accepted = [0] * len(verified)
+    request = _phase_stats("zero", accepted, [2] * len(verified), 0, len(verified) + 1)
+    raw = request.response_metrics.speculative_decoding
+    raw.num_verified_draft_tokens = sum(verified)
+    raw.per_step_verified = verified
+    entries = _compile([request])
+    rate, pooled = _pair(entries, "verified_acceptance_rate")
+    assert pooled == (0 if sum(verified) else None)
+    assert rate.count == int(sum(verified) > 0)
+    length, pooled = _pair(entries, "verification_length")
+    assert length.count == int(bool(verified))
+    assert pooled == (sum(verified) / len(verified) if verified else None)
+    assert _step(entries, "verification_length").count == len(verified)
+    assert _step(entries, "verified_acceptance_rate").count == sum(
+        v > 0 for v in verified
+    )
+    for family in ("verified_acceptance_rate", "verification_length"):
+        assert _pair(entries, family, phase="reasoning")[1] is None
+        assert _step(entries, family, phase="reasoning").count == 0
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    "missing", ["per_step_accepted", "per_step_drafted", "per_step_verified"]
+)
+def test_verified_detailed_input_availability(missing):
+    """Optional arrays only supply computations with the necessary measurements.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _detailed_request(
+        num_verified_draft_tokens=8,
+        **{"per_step_verified": [3, 1, 1, 3], missing: None},
+    )
+    entries = _compile([request])
+    assert _pair(entries, "verified_acceptance_rate")[1] == 75
+    assert _pair(entries, "verification_length")[1] == 2
+    if missing == "per_step_verified":
+        assert "speculative_decoding.per_step_verification_length" not in entries
+        assert all("generation_phase=" not in key for key in entries if "verifi" in key)
+    else:
+        assert _step(entries, "verification_length").mean == 2
+    if missing == "per_step_drafted":
+        assert _step(entries, "verified_acceptance_rate").count == 4
+        assert _pair(entries, "verified_acceptance_rate", phase="reasoning")[1] == 60
+    else:
+        assert "speculative_decoding.per_step_verified_acceptance_rate" not in entries
+
+
+@pytest.mark.regression
+def test_verified_only_inputs_and_unknown_phase_usage():
+    """Verification length needs neither accepted counters nor phase usage.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _raw_request(
+        {
+            "speculative_decoding": {
+                "num_spec_steps": 2,
+                "num_verified_draft_tokens": 3,
+                "per_step_verified": [0, 3],
+            }
+        }
+    )
+    entries = _compile([request])
+    assert _pair(entries, "verification_length")[1] == 1.5
+    assert _pair(entries, "verified_acceptance_rate")[1] is None
+    assert _step(entries, "verification_length").count == 2
+    assert all("generation_phase=" not in key for key in entries)
+    detailed = _compile(
+        [_detailed_request(reasoning=None, output=None, per_step_verified=[3, 1, 1, 3])]
+    )
+    assert _step(detailed, "verified_acceptance_rate").count == 4
+    assert all("generation_phase=" not in key for key in detailed)
+
+
+@pytest.mark.regression
+def test_verified_values_are_not_semantically_reconciled():
+    """Trust parsed verified measurements even when server counters disagree.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _detailed_request(
+        num_verified_draft_tokens=2,
+        per_step_verified=[1, 0, 1, 4],
+    )
+    entries = _compile([request])
+    assert _pair(entries, "verified_acceptance_rate")[1] == 300
+    assert _pair(entries, "verification_length")[1] == 0.5
+    assert _step(entries, "verified_acceptance_rate").mean == pytest.approx(125)
+    assert _step(entries, "verification_length").mean == 1.5
+    assert _pair(entries, "verified_acceptance_rate", phase="reasoning")[1] == 150
+    assert _pair(entries, "verification_length", phase="content")[1] == 4

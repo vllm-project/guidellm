@@ -109,18 +109,31 @@ def test_speculative_window_and_result_round_trip():
     ## WRITTEN BY AI ##
     """
     included = _speculative_stats("included", 2, 2, 4, [1, 0, 1])
+    included.response_metrics.speculative_decoding.num_verified_draft_tokens = 2
     included.info.timings.request_start = 9
     outside = _speculative_stats("outside", 100, 0, 100, [100, 0])
+    outside.response_metrics.speculative_decoding.num_verified_draft_tokens = 100
     outside.info.timings.request_start = 30
     outside.info.timings.request_end = 31
     outside.info.timings.resolve_end = 31
     accumulator = _make_accumulator([included, outside], 10, 20)
     baseline = GenerativeMetrics.compile(accumulator)
     outlier = _speculative_stats("outlier", 1, 10, 10, [0] * 10 + [1])
+    outlier.response_metrics.speculative_decoding.num_verified_draft_tokens = 10
     accumulator.incomplete.requests_stats.append(outlier)
     accumulator.errored.requests_stats.append(outlier)
     metrics = GenerativeMetrics.compile(accumulator)
     assert metrics.metric_entries == baseline.metric_entries
+    assert (
+        metrics.metric_entries[
+            "speculative_decoding.pooled_verified_acceptance_rate"
+        ].value
+        == 100
+    )
+    assert (
+        metrics.metric_entries["speculative_decoding.pooled_verification_length"].value
+        == 1
+    )
     assert (
         metrics.metric_entries["speculative_decoding.pooled_acceptance_rate"].value
         == 50
