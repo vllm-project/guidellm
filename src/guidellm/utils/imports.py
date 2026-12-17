@@ -14,12 +14,12 @@ class JSONLike(ABC):
     allowing for interchangeable use of different JSON libraries.
     """
 
-    def load(self, fp, /, *args, **kwargs) -> object:
+    def load(self, fp, /, *args, **kwargs):
         """load from file-like object"""
         return self.loads(fp.read(), *args, **kwargs)
 
     @abstractmethod
-    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs) -> object:
+    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs):
         """load from string or bytes"""
 
     def dump(self, obj: object, fp, /, *args, **kwargs) -> None:
@@ -44,7 +44,7 @@ class Jiter(JSONLike):
     `pydantic_core` for serialization and deserialization.
     """
 
-    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs) -> object:
+    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs):
         """load from string or bytes"""
         try:
             return from_json(s, *args, **kwargs)
@@ -61,7 +61,7 @@ class ORJSON(JSONLike):
     A class that emulates the `json` module but uses the ORJSON library.
     """
 
-    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs) -> object:
+    def loads(self, s: str | bytes | bytearray, /, *args, **kwargs):
         """load from string or bytes"""
         try:
             return orjson.loads(s, *args, **kwargs)
