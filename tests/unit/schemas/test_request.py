@@ -446,6 +446,33 @@ class TestGenerationRequestArguments:
 
         assert result.headers == {"X-Api-Key": "key-secret"}
 
+    @pytest.mark.regression
+    def test_json_dump_masks_secret_params(self):
+        """Test credential query parameter values are masked in JSON output only."""
+        params = {"api_key": "sk-param-secret", "api-version": "2024-10-21"}
+        instance = GenerationRequestArguments(params=params)
+
+        assert instance.model_dump(mode="json")["params"] == {
+            "api_key": "**********",
+            "api-version": "2024-10-21",
+        }
+        json_text = instance.model_dump_json()
+        assert "sk-param-secret" not in json_text
+        assert "2024-10-21" in json_text
+
+        assert instance.model_dump()["params"] == params
+        assert instance.params == params
+
+    @pytest.mark.regression
+    def test_model_combine_keeps_secret_param_values(self):
+        """Test model_combine merges the real query parameter values."""
+        base = GenerationRequestArguments(body={"prompt": "hi"})
+        extras = GenerationRequestArguments(params={"key": "sk-param-secret"})
+
+        result = base.model_combine(extras)
+
+        assert result.params == {"key": "sk-param-secret"}
+
 
 class TestUsageMetrics:
     """Test cases for UsageMetrics model."""

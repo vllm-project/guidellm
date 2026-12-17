@@ -16,6 +16,7 @@ from pydantic import Field, computed_field, field_serializer
 
 from guidellm.schemas.base.base import StandardBaseDict, StandardBaseModel
 from guidellm.utils.dict import deep_update
+from guidellm.utils.secrets import mask_secret_values
 
 TurnType = Literal[
     "standard",
@@ -30,18 +31,6 @@ __all__ = [
     "TurnType",
     "UsageMetrics",
 ]
-
-
-_SECRET_HEADER_PARTS = (
-    "auth",
-    "cookie",
-    "credential",
-    "key",
-    "password",
-    "secret",
-    "token",
-)
-_MASKED_VALUE = "**********"
 
 
 class GenerationRequestArguments(StandardBaseDict):
@@ -91,31 +80,22 @@ class GenerationRequestArguments(StandardBaseDict):
         ),
     )
 
-    @field_serializer("headers", when_used="json")
-    def _mask_secret_headers(
-        self, headers: dict[str, str] | None
-    ) -> dict[str, str] | None:
+    @field_serializer("headers", "params", when_used="json")
+    def _mask_secret_values(
+        self, values: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
         """
-        Mask the values of credential headers in JSON output.
+        Mask the values of credential headers and query parameters in JSON output.
 
         Matches the masking of ``api_key`` so reports and logs do not store
-        tokens passed as headers. Python-mode dumps keep the real values,
-        since ``model_combine`` uses them to build the sent request.
+        tokens passed as headers or as query parameters (``?api_key=...``).
+        Python-mode dumps keep the real values, since ``model_combine`` uses
+        them to build the sent request.
 
-        :param headers: Request headers to serialize
-        :return: Headers with credential values replaced by a mask
+        :param values: Request headers or query parameters to serialize
+        :return: The values with credential entries replaced by a mask
         """
-        if not headers:
-            return headers
-
-        return {
-            name: (
-                _MASKED_VALUE
-                if any(part in name.lower() for part in _SECRET_HEADER_PARTS)
-                else value
-            )
-            for name, value in headers.items()
-        }
+        return mask_secret_values(values)
 
     def model_combine(
         self, additional: GenerationRequestArguments | dict[str, Any]
