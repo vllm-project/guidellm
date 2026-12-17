@@ -45,7 +45,7 @@ Ensure you have a running inference server and model compatible with the OpenAI 
 
   ______________________________________________________________________
 
-  Benchmark audio transcription (ASR), translation, and audio-native chat models.
+  Benchmark audio input and output: transcription (ASR), translation, speech generation, and Chat audio. Includes metric availability and input/output mock server walkthroughs.
 
   [:octicons-arrow-right-24: Audio Guide](audio.md)
 

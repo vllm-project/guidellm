@@ -272,7 +272,7 @@ Wait and concurrency options, along with a data-side `time_scale`, are set on `-
 
 ### Synthetic Data Options
 
-For synthetic data, use the `synthetic_text` data type with the desired parameters. Some key options include:
+For synthetic text data, use the `synthetic_text` data type with the desired parameters. Some key options include:
 
 - `prompt_tokens`: Average number of tokens for prompts (required)
 - `output_tokens`: Average number of tokens for outputs (optional; omit for endpoints such as embeddings that do not produce output tokens)
@@ -287,6 +287,18 @@ guidellm run \
 ```
 
 You can customize synthetic data generation with additional parameters such as standard deviation, minimum, and maximum values. See the [Datasets Synthetic data documentation](../guides/datasets.md#synthetic-data) for more details.
+
+For multimodal workloads, GuideLLM also supports synthetic images, video, and audio. For example, to send two-second audio clips to a compatible transcription endpoint:
+
+```bash
+guidellm run \
+  --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/audio/transcriptions,stream=false \
+  --data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=sine,format=wav \
+  --profile kind=synchronous \
+  --constraint kind=max_requests,count=10
+```
+
+See [Synthetic Audio Data](../guides/multimodal/synthetic_audio.md) and [Synthetic Visual Data](../guides/multimodal/synthetic_vision.md) for configuration options and more examples.
 
 ### Trace Replay Benchmarking
 

@@ -18,6 +18,7 @@ The following arguments configure datasets and their processing:
 
 - Dataset source and type. Accepted types:
   - `synthetic_text` — generates synthetic prompts on the fly. Required field: `prompt_tokens`. Optional: `output_tokens`, `turns`, `prefix_tokens`, `prefix_count`, `prefix_buckets`, and distribution controls (`prompt_tokens_stdev`, `output_tokens_stdev`, etc.).
+  - `synthetic_audio` — generates encoded audio data. For details, see [Synthetic Audio Data](multimodal/synthetic_audio.md).
   - `huggingface` (alias `hf`) — loads from HuggingFace Hub or a local directory/file. Required field: `source` (dataset ID or path). Pass dataset loading arguments (for example `split`, `name`) via `load_kwargs`.
   - `json_file`, `csv_file`, `text_file`, `parquet_file`, `arrow_file`, `hdf5_file`, `tar_file` — loads from a local file. Required field: `path`.
   - `db_file` — loads rows from a database using `load_kwargs.sql`. Required field: `uri`, using a SQLAlchemy-style URI. GuideLLM currently supports only SQLite URIs, such as `sqlite:///prompts.db`.
@@ -97,7 +98,9 @@ GuideLLM supports several types of datasets, each with its own advantages and us
 
 Synthetic datasets allow you to generate data on the fly with customizable parameters. This is useful for controlled experiments, stress testing, and simulating specific scenarios. For example, you might want to evaluate how a model handles long prompts or generates outputs with specific characteristics.
 
-GuideLLM supports both synthetic *text* — described below — and synthetic *visual* data (images and short videos) for benchmarking Vision-Language Models. See [Synthetic Visual Data](multimodal/synthetic_vision.md) for the `synthetic_image` and `synthetic_video` `--data` kinds, which can be combined with `synthetic_text` for multimodal prompts.
+<a id="synthetic-audio-data"></a>
+
+GuideLLM supports synthetic *text* — described below — and synthetic multimodal data. See [Synthetic Visual Data](multimodal/synthetic_vision.md) for `synthetic_image` and `synthetic_video`, and [Synthetic Audio Data](multimodal/synthetic_audio.md) for `synthetic_audio`. These sources can be combined with `synthetic_text` for multimodal prompts.
 
 #### Example Commands
 
