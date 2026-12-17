@@ -138,6 +138,29 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             )
         return items
 
+    def _append_injection_response_items(
+        self,
+        items: list[dict[str, Any]],
+        res: GenerationResponse,
+        multiturn_reasoning: bool | str,
+    ) -> None:
+        """Append assistant text/reasoning and follow-up function calls for an
+        injection turn response.
+
+        :param items: Input item list to extend in place.
+        :param res: The response returned for the injection turn.
+        :param multiturn_reasoning: Reasoning replay configuration.
+        """
+        wrapped = _wrap_reasoning(res.reasoning_text, multiturn_reasoning)
+        if res.text or wrapped or (res.text is not None and not res.tool_calls):
+            content = res.text or ""
+            if wrapped:
+                content = wrapped + content
+            items.append({"role": "assistant", "content": content})
+        if res.tool_calls:
+            for tc in res.tool_calls:
+                items.append(self._tool_call_to_responses_item(tc))
+
     def _build_turn_input_items(
         self,
         req: GenerationRequest,
@@ -161,7 +184,8 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
         multiturn_reasoning = kwargs.get("multiturn_reasoning", False)
 
         if req.turn_type == "tool_response_injection":
-            # Injection turn: function_call_output items then assistant text.
+            # Injection turn: function_call_output items then assistant response
+            # (text/reasoning and/or follow-up function_call items in loops).
             if prior_response and prior_response.tool_calls:
                 items.extend(
                     self._build_function_call_outputs(
@@ -169,12 +193,8 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
                         req.columns.get("tool_response_column", []),
                     )
                 )
-            if res is not None and res.text is not None:
-                wrapped = _wrap_reasoning(res.reasoning_text, multiturn_reasoning)
-                content = res.text
-                if wrapped:
-                    content = wrapped + content
-                items.append({"role": "assistant", "content": content})
+            if res is not None:
+                self._append_injection_response_items(items, res, multiturn_reasoning)
         else:
             self._append_request_content_input_items(items, req, **kwargs)
 

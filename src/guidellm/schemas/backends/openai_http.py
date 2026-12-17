@@ -7,10 +7,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    SecretStr,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from guidellm.schemas import GenerationRequestArguments
 from guidellm.schemas.backends.backend import BackendArgs, resolve_api_key_file
+from guidellm.utils.secrets import mask_url_credentials
 
 __all__ = ["OpenAIHTTPBackendArgs"]
 
@@ -184,6 +192,16 @@ class OpenAIHTTPBackendArgs(BackendArgs):
     def strip_target(cls, value: str) -> str:
         """Strip trailing slashes and API paths from the target URL."""
         return value.rstrip("/").removesuffix("/v1")
+
+    @field_serializer("target", when_used="json")
+    def mask_target_credentials(self, value: str) -> str:
+        """
+        Mask a password in the target's userinfo and credential query values.
+
+        Matches the masking of ``api_key`` in reports and console output. The
+        in-memory target, which builds the request URLs, keeps the real value.
+        """
+        return mask_url_credentials(value)
 
     @field_validator("api_routes", mode="after")
     @classmethod

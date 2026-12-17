@@ -262,7 +262,9 @@ def _build_header(
     *,
     has_multi_turn: bool,
 ) -> dict[str, Any]:
-    backend_config = report.config.spec.backend.model_dump()
+    backend_config = report.config.spec.backend.model_dump(
+        mode="json", include={"target"}
+    )
     target = _nonempty_str(backend_config.get("target")) or "N/A"
     profile_kind = report.config.spec.profile.kind or "N/A"
 
@@ -389,7 +391,8 @@ def _build_warning_cards(
                     "code": warning.code,
                     "message": warning.message,
                     "observed": warning.observed,
-                    "threshold": warning.threshold,
+                    "operator": warning.operator,
+                    "target": warning.target,
                     "unit": warning.unit,
                     "sample_count": warning.sample_count,
                     "note": warning.note,

@@ -31,6 +31,7 @@ from guidellm.schemas import (
     RequestTimings,
     UsageMetrics,
 )
+from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from guidellm.schemas.benchmark import BenchmarkOutputArgs
 from tests.unit.benchmark.html_report_fixtures import (
     make_benchmark as _make_benchmark,
@@ -245,6 +246,39 @@ def test_header_model_prefers_resolved_backend_info():
     )
     view = build_report_view(report)
     assert view["header"]["model"] == "Qwen/Qwen3-0.6B"
+
+
+@pytest.mark.regression
+def test_header_target_masks_url_password():
+    """The header target hides a password given in the backend target URL."""
+    scenario = _scenario()
+    scenario.spec.backend.target = "http://user:url-secret@localhost:8000"
+    report = _report(
+        _make_benchmark(strategy=ConcurrentStrategy(streams=4), rps=2.0, tps=50.0),
+        scenario=scenario,
+    )
+
+    view = build_report_view(report)
+
+    assert view["header"]["target"] == "http://user:**********@localhost:8000"
+
+
+@pytest.mark.regression
+def test_header_ignores_non_json_backend_fields():
+    """Only the target is dumped, so a non-JSON probe value does not break it."""
+    scenario = _scenario()
+    scenario.spec.backend = OpenAIWebSocketBackendArgs(
+        target="user:url-secret@localhost:8000",
+        validate_backend={"url": "http://localhost:8000/health", "x": object()},
+    )
+    report = _report(
+        _make_benchmark(strategy=ConcurrentStrategy(streams=4), rps=2.0, tps=50.0),
+        scenario=scenario,
+    )
+
+    view = build_report_view(report)
+
+    assert view["header"]["target"] == "user:**********@localhost:8000"
 
 
 @pytest.mark.sanity
@@ -605,7 +639,7 @@ def _sample_warning(*, message: str | None = None) -> BenchmarkWarning:
         code="generation_delay",
         message=message or "mean generation delay was 40% of mean request latency.",
         observed=0.4,
-        threshold=0.25,
+        target=0.25,
         unit="ratio",
         sample_count=1,
         note="See https://example.com/warnings",
@@ -633,7 +667,8 @@ def test_warning_cards_include_message_and_note():
             "code": "generation_delay",
             "message": "mean generation delay was 40% of mean request latency.",
             "observed": 0.4,
-            "threshold": 0.25,
+            "operator": "gt",
+            "target": 0.25,
             "unit": "ratio",
             "sample_count": 1,
             "note": "See https://example.com/warnings",
