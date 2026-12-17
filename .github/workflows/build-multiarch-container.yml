@@ -70,7 +70,7 @@ jobs:
           key: buildah-mount-cache-${{ runner.os }}-${{ matrix.arch_suffix }}
       - name: Buildah build
         id: build-image
-        uses: redhat-actions/buildah-build@719e3c40d8af9790c23eca13f7daa339f2867034 # v3.1.0
+        uses: redhat-actions/buildah-build@fe349219661724c38ee6c7c550cf888f5516b32e # v3.2.0
         with:
           image: ${{ github.event.repository.name }}
           platforms: ${{ matrix.platform }}
