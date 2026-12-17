@@ -770,6 +770,86 @@ class TestScheduleRelativeMetrics:
         assert restored.request_latency.successful.mean == pytest.approx(0.5)
 
     @pytest.mark.sanity
+    def test_dispatch_delays_by_turn(self):
+        """Separate late predecessors from scheduling delay at each position.
+
+        ## WRITTEN BY AI ##
+        """
+        root = _make_scheduled_stats("root", 10.0, 11.0, 15.0)
+        child = _make_scheduled_stats("child", 12.0, 17.0, 18.0)
+        child.info.turn_index = 1
+        child.info.timings.predecessor_completed = 15.0
+        metrics = GenerativeMetrics.compile(
+            _make_accumulator([root, child], 10.0, 20.0)
+        )
+
+        assert metrics.turns is not None
+        first, second = metrics.turns
+        assert first.request_dispatch_delay.successful.mean == 1.0
+        assert first.turn_predecessor_delay.successful.count == 1
+        assert first.turn_predecessor_delay.successful.mean == 0.0
+        assert first.turn_scheduling_delay.successful.mean == 1.0
+        assert second.request_dispatch_delay.successful.mean == 5.0
+        assert second.turn_predecessor_delay.successful.mean == 3.0
+        assert second.turn_scheduling_delay.successful.mean == 2.0
+        assert metrics.request_dispatch_delay.successful.mean == 3.0
+
+    @pytest.mark.regression
+    def test_turn_delays_follow_the_request_window_and_status(self):
+        """Skip missing dispatch times and keep the status of overlapping requests.
+
+        ## WRITTEN BY AI ##
+        """
+        early = _make_scheduled_stats("early", 2.0, 7.0, 8.0)
+        overlapping = _make_scheduled_stats("overlap", 8.0, 9.0, 11.0)
+        missing = _make_scheduled_stats("missing", 10.0, 12.0, 13.0)
+        missing.info.timings.request_start = None
+        failed = _make_scheduled_stats("failed", 12.0, 14.0, 15.0)
+        failed.info.turn_index = 1
+        failed.info.status = "errored"
+        accumulator = _make_accumulator([early, overlapping, missing], 10.0, 20.0)
+        accumulator.errored.requests_stats.append(failed)
+        metrics = GenerativeMetrics.compile(accumulator)
+
+        assert metrics.turns is not None
+        first, second = metrics.turns
+        assert first.request_totals.successful == 2
+        assert first.request_dispatch_delay.successful.count == 1
+        assert first.request_dispatch_delay.successful.mean == 1.0
+        assert first.turn_predecessor_delay.total.count == 1
+        assert first.turn_scheduling_delay.total.count == 1
+        assert second.request_dispatch_delay.successful.count == 0
+        assert second.request_dispatch_delay.errored.mean == 2.0
+        assert second.turn_scheduling_delay.errored.mean == 2.0
+
+    @pytest.mark.regression
+    def test_turn_delays_are_optional_for_asap_and_legacy_reports(self):
+        """Leave turn delays unset without an arrival schedule or in old reports.
+
+        ## WRITTEN BY AI ##
+        """
+        requests = _make_conversations(n_conversations=1, n_turns=2)
+        for request in requests:
+            request.info.timings.targeted_start = SCHEDULE_BASE_TIME
+        metrics = GenerativeMetrics.compile(
+            _make_accumulator(
+                requests,
+                SCHEDULE_BASE_TIME,
+                SCHEDULE_BASE_TIME + 10.0,
+                strategy=ThroughputStrategy(),
+            )
+        )
+        assert metrics.turns is not None
+        payload = metrics.model_dump()
+        for turn in payload["turns"]:
+            assert turn.pop("request_dispatch_delay") is None
+            assert turn.pop("turn_predecessor_delay") is None
+            assert turn.pop("turn_scheduling_delay") is None
+
+        restored = GenerativeMetrics.model_validate(payload)
+        assert restored.turns == metrics.turns
+
+    @pytest.mark.sanity
     def test_compile_distributions_track_scheduler_backlog(self):
         """
         Compiled dispatch delay reflects how far behind its targeted start each
