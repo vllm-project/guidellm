@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -117,14 +117,13 @@ class WarningCheckGroup(StandardBaseModel):
         default="all",
         description="Whether every child check must pass, or any one child",
     )
-    checks: list[WarningCheckNode] = Field(
+    checks: list[WarningCheckComparison | Self] = Field(
         min_length=1,
         description="Nested comparisons or groups",
     )
 
 
 WarningCheckNode = WarningCheckComparison | WarningCheckGroup
-WarningCheckGroup.model_rebuild()
 
 
 class WarningRuleArgs(StandardBaseModel):
