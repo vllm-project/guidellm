@@ -231,8 +231,8 @@ class MetricsArgs(PydanticClassRegistryMixin["MetricsArgs"], ABC):
     warnings: list[WarningRuleArgs] = Field(
         default_factory=default_warning_rules,
         description=(
-            "Post-benchmark warnings. Each rule names a metric and a threshold, "
-            "or a metric divided by a second metric. Omit the field to use the "
+            "Post-benchmark warnings. Each rule names a metric, an operator, and "
+            "a target, or a ratio to a second metric. Omit the field to use the "
             "built-in rules. Set the field to replace those rules."
         ),
     )

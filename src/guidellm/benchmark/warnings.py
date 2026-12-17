@@ -7,6 +7,9 @@ hard-coded.
 
 from __future__ import annotations
 
+import operator
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
@@ -16,12 +19,24 @@ from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.logger import logger
 from guidellm.schemas.benchmark.warnings import (
     MetricRef,
+    WarningCheckComparison,
+    WarningCheckNode,
     WarningCondition,
+    WarningOperator,
     WarningRuleArgs,
     WarningStatistic,
 )
 
 __all__ = ["BenchmarkWarningAnalyzer"]
+
+_COMPARISON_OPERATORS: dict[WarningOperator, Callable[[float, float], bool]] = {
+    "eq": operator.eq,
+    "ne": operator.ne,
+    "gt": operator.gt,
+    "ge": operator.ge,
+    "lt": operator.lt,
+    "le": operator.le,
+}
 
 
 class BenchmarkWarningAnalyzer:
@@ -40,13 +55,14 @@ class BenchmarkWarningAnalyzer:
         metrics: GenerativeMetrics,
     ) -> list[BenchmarkWarning]:
         """
-        Return warnings whose observed value exceeded the rule threshold.
+        Return warnings whose check tree passed.
 
-        A rule with ``relative_to`` compares the ratio of two metrics. A rule
-        without it compares the metric itself. A path that names a missing
-        field is logged and reported here, because the interactive progress
-        display clears stderr when it finishes. A field that is present but
-        null is skipped.
+        A rule is a tree of comparisons joined with ``all`` or ``any``. A leaf
+        with ``relative_to`` compares the ratio of two metrics; a leaf without
+        it compares the metric itself. A path that names a missing field is
+        logged and reported here, because the interactive progress display
+        clears stderr when it finishes. A field that is present but null is
+        skipped.
 
         :param scheduler_metrics: Compiled scheduler timings
         :param metrics: Compiled request metrics
@@ -73,7 +89,7 @@ def _evaluate_rule(
     """
     Evaluate one rule and append any warning it produces.
 
-    :param rule: Metric, optional baseline metric, and threshold
+    :param rule: Check tree, optional ``when`` condition, and note
     :param warnings: Warnings collected for this benchmark
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
@@ -88,27 +104,21 @@ def _evaluate_rule(
     ):
         return
 
-    observed = _resolve_metric(
+    checks = rule.effective_checks()
+    if checks is None:
+        return
+
+    passed, leaves = _evaluate_check_node(
+        checks,
         rule,
-        rule.metric,
         warnings,
         scheduler_metrics=scheduler_metrics,
         metrics=metrics,
     )
-    if observed is None or observed.count == 0:
+    if not passed or not leaves:
         return
 
-    warning = (
-        _absolute_warning(rule, observed)
-        if rule.relative_to is None
-        else _ratio_warning(
-            rule,
-            observed,
-            warnings,
-            scheduler_metrics=scheduler_metrics,
-            metrics=metrics,
-        )
-    )
+    warning = _warning_from_comparisons(rule, leaves)
     if warning is not None:
         warnings.append(warning)
 
@@ -126,7 +136,7 @@ def _when_matches(
     :param rule: Rule that names a path and a required value
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
-    :return: Whether the path equals the required value. A missing path is
+    :return: Whether the path matches the required value. A missing path is
         logged and does not match.
     """
     if rule.when is None:
@@ -141,87 +151,237 @@ def _when_matches(
     )
 
 
-def _absolute_warning(
+@dataclass
+class _ComparisonLeaf:
+    """One comparison that passed and contributes to the warning message."""
+
+    comparison: WarningCheckComparison
+    observed: _MetricValue
+    ratio: float | None
+    baseline: _MetricValue | None
+
+
+def _evaluate_check_node(
+    node: WarningCheckNode,
     rule: WarningRuleArgs,
-    observed: _MetricValue,
-) -> BenchmarkWarning | None:
-    """
-    Warn when a single metric exceeds its threshold.
-
-    :param rule: Rule without a baseline metric
-    :param observed: Resolved primary metric
-    :return: The warning, or None when the value is within the threshold
-    """
-    if observed.value <= rule.threshold:
-        return None
-    return BenchmarkWarning(
-        code=rule.code,
-        message=(
-            _boolean_message(rule.metric, observed.value)
-            if observed.boolean
-            else _count_message(rule.metric, observed.value, rule.threshold)
-            if observed.integer
-            else _absolute_message(
-                rule.metric, observed.value, observed.count, rule.threshold
-            )
-        ),
-        observed=observed.value,
-        threshold=rule.threshold,
-        unit=(
-            "boolean"
-            if observed.boolean
-            else "count"
-            if observed.integer
-            else "seconds"
-        ),
-        sample_count=observed.count,
-        note=rule.note,
-    )
-
-
-def _ratio_warning(
-    rule: WarningRuleArgs,
-    observed: _MetricValue,
     warnings: list[BenchmarkWarning],
     *,
     scheduler_metrics: SchedulerMetrics,
     metrics: GenerativeMetrics,
-) -> BenchmarkWarning | None:
+) -> tuple[bool, list[_ComparisonLeaf]]:
     """
-    Warn when metric / relative_to exceeds the threshold.
+    Evaluate one comparison or group node.
 
-    :param rule: Rule with a baseline metric
-    :param observed: Resolved primary metric
+    Every child is evaluated even when an earlier child decides the result, so
+    the message can list each passing comparison and a missing path in any
+    branch is still logged.
+
+    :param node: Comparison or group from the rule tree
+    :param rule: Parent rule, used when logging unknown metric paths
+    :param warnings: Warnings collected for this benchmark
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
-    :return: The warning, or None when the baseline is missing or the ratio
-        is within the threshold
+    :return: Whether the node passed and the comparisons that contributed
     """
-    if rule.relative_to is None:
+    if isinstance(node, WarningCheckComparison):
+        leaf = _try_comparison(
+            node,
+            rule,
+            warnings,
+            scheduler_metrics=scheduler_metrics,
+            metrics=metrics,
+        )
+        if leaf is None:
+            return False, []
+        return True, [leaf]
+
+    child_results = [
+        _evaluate_check_node(
+            child,
+            rule,
+            warnings,
+            scheduler_metrics=scheduler_metrics,
+            metrics=metrics,
+        )
+        for child in node.checks
+    ]
+    if node.match == "any":
+        passing = [result for result in child_results if result[0]]
+        if not passing:
+            return False, []
+        any_leaves: list[_ComparisonLeaf] = []
+        for _, child_leaves in passing:
+            any_leaves.extend(child_leaves)
+        return True, any_leaves
+
+    if not all(passed for passed, _ in child_results):
+        return False, []
+    all_leaves: list[_ComparisonLeaf] = []
+    for _, child_leaves in child_results:
+        all_leaves.extend(child_leaves)
+    return True, all_leaves
+
+
+def _compare(
+    left: float,
+    comparison_operator: WarningOperator,
+    right: float,
+) -> bool:
+    """
+    Apply one comparison operator to two resolved numbers.
+
+    :param left: Observed value, or a ratio of two observed values
+    :param comparison_operator: ``eq``, ``ne``, ``gt``, ``ge``, ``lt``, or ``le``
+    :param right: Configured target
+    :return: Whether the comparison passes
+    """
+    return _COMPARISON_OPERATORS[comparison_operator](left, right)
+
+
+def _try_comparison(
+    comparison: WarningCheckComparison,
+    rule: WarningRuleArgs,
+    warnings: list[BenchmarkWarning],
+    *,
+    scheduler_metrics: SchedulerMetrics,
+    metrics: GenerativeMetrics,
+) -> _ComparisonLeaf | None:
+    """
+    Return a leaf when the comparison passes its operator and target.
+
+    :param comparison: Metric, operator, and target to evaluate
+    :param rule: Parent rule, used when logging unknown metric paths
+    :param warnings: Warnings collected for this benchmark
+    :param scheduler_metrics: Compiled scheduler timings
+    :param metrics: Compiled request metrics
+    :return: The passing comparison, or None when it does not pass
+    """
+    observed = _resolve_metric(
+        rule,
+        comparison.metric,
+        warnings,
+        scheduler_metrics=scheduler_metrics,
+        metrics=metrics,
+    )
+    if observed is None or (observed.count == 0 and not observed.integer):
         return None
+    if comparison.relative_to is None:
+        if not _compare(observed.value, comparison.operator, comparison.target):
+            return None
+        return _ComparisonLeaf(
+            comparison=comparison,
+            observed=observed,
+            ratio=None,
+            baseline=None,
+        )
 
     baseline = _resolve_metric(
         rule,
-        rule.relative_to,
+        comparison.relative_to,
         warnings,
         scheduler_metrics=scheduler_metrics,
         metrics=metrics,
     )
     if baseline is None or baseline.count == 0 or baseline.value <= 0:
         return None
-
     ratio = observed.value / baseline.value
-    if ratio <= rule.threshold:
+    if not _compare(ratio, comparison.operator, comparison.target):
         return None
+    return _ComparisonLeaf(
+        comparison=comparison,
+        observed=observed,
+        ratio=ratio,
+        baseline=baseline,
+    )
+
+
+def _warning_from_comparisons(
+    rule: WarningRuleArgs,
+    leaves: list[_ComparisonLeaf],
+) -> BenchmarkWarning | None:
+    """
+    Build one warning from every comparison that made the check tree pass.
+
+    The message lists every contributing comparison in configuration order. The
+    machine-readable fields come from the first contributing comparison.
+
+    :param rule: Rule that fired
+    :param leaves: Passing comparisons in configuration order
+    :return: The warning to append, or None when there are no leaves
+    """
+    if not leaves:
+        return None
+
+    message_parts: list[str] = []
+    for leaf in leaves:
+        comparison = leaf.comparison
+        if (
+            leaf.ratio is not None
+            and leaf.baseline is not None
+            and comparison.relative_to is not None
+        ):
+            message_parts.append(
+                _ratio_message(
+                    comparison.metric,
+                    leaf.observed,
+                    comparison.relative_to,
+                    leaf.baseline,
+                    leaf.ratio,
+                    comparison.operator,
+                    comparison.target,
+                )
+            )
+        elif leaf.observed.boolean:
+            message_parts.append(
+                _boolean_message(comparison.metric, leaf.observed.value)
+            )
+        elif leaf.observed.integer:
+            message_parts.append(
+                _count_message(
+                    comparison.metric,
+                    leaf.observed.value,
+                    comparison.operator,
+                    comparison.target,
+                )
+            )
+        else:
+            message_parts.append(
+                _absolute_message(
+                    comparison.metric,
+                    leaf.observed.value,
+                    leaf.observed.count,
+                    comparison.operator,
+                    comparison.target,
+                )
+            )
+
+    first = leaves[0]
+    first_comparison = first.comparison
+    if first.ratio is not None:
+        return BenchmarkWarning(
+            code=rule.code,
+            message=" ".join(message_parts),
+            observed=first.ratio,
+            operator=first_comparison.operator,
+            target=first_comparison.target,
+            unit="ratio",
+            sample_count=first.observed.count,
+            note=rule.note,
+        )
     return BenchmarkWarning(
         code=rule.code,
-        message=_ratio_message(
-            rule.metric, observed, rule.relative_to, baseline, ratio, rule.threshold
+        message=" ".join(message_parts),
+        observed=first.observed.value,
+        operator=first_comparison.operator,
+        target=first_comparison.target,
+        unit=(
+            "boolean"
+            if first.observed.boolean
+            else "count"
+            if first.observed.integer
+            else "seconds"
         ),
-        observed=ratio,
-        threshold=rule.threshold,
-        unit="ratio",
-        sample_count=observed.count,
+        sample_count=first.observed.count,
         note=rule.note,
     )
 
@@ -253,7 +413,7 @@ def _log_unknown_metric(
             code="unknown_metric",
             message=message,
             observed=0.0,
-            threshold=rule.threshold,
+            target=rule.target if rule.target is not None else 0.0,
             unit="seconds",
             sample_count=0,
         )
@@ -411,10 +571,10 @@ def _condition_matches(
     Compare one path with the value a rule requires.
 
     :param rule: Rule that named the path, logged when the path is missing
-    :param condition: Path and the value it must equal
+    :param condition: Path and the value it must match
     :param scheduler_metrics: Compiled scheduler timings
     :param metrics: Compiled request metrics
-    :return: Whether the path equals the value. A missing path does not match.
+    :return: Whether the path matches the value. A missing path does not match.
     """
     root = _metric_root(
         rule,
@@ -428,7 +588,9 @@ def _condition_matches(
     node = _walk_path(rule, root, condition.name, warnings)
     if node is None:
         return False
-    return _values_equal(node, condition.equals)
+    if condition.operator == "eq":
+        return _values_equal(node, condition.value)
+    return not _values_equal(node, condition.value)
 
 
 def _values_equal(left: Any, right: str | float | int | bool) -> bool:
@@ -513,13 +675,25 @@ def _distribution_value(
     return float(percentiles["p95"])
 
 
+def _target_phrase(operator: WarningOperator, target_text: str) -> str:
+    """
+    :param operator: Comparison operator used by the rule
+    :param target_text: Formatted target
+    :return: Target phrase, with the operator when it is not the default gt
+    """
+    if operator == "gt":
+        return f"target {target_text}"
+    return f"operator {operator}, target {target_text}"
+
+
 def _ratio_message(
     metric: MetricRef,
     metric_value: _MetricValue,
     relative_to: MetricRef,
     baseline_value: _MetricValue,
     ratio: float,
-    threshold: float,
+    operator: WarningOperator,
+    target: float,
 ) -> str:
     """
     :param metric: Numerator metric
@@ -527,7 +701,8 @@ def _ratio_message(
     :param relative_to: Denominator metric
     :param baseline_value: Resolved denominator
     :param ratio: metric_value / baseline_value
-    :param threshold: Configured ratio
+    :param operator: Comparison operator used against the target
+    :param target: Configured ratio
     :return: User-facing sentence for a ratio rule
     """
     return (
@@ -536,13 +711,13 @@ def _ratio_message(
         f"{_metric_label(relative_to, integer=baseline_value.integer)} "
         f"({_format_value(metric_value.value, metric_value.integer)} / "
         f"{_format_value(baseline_value.value, baseline_value.integer)}; "
-        f"threshold {_format_ratio(threshold)})."
+        f"{_target_phrase(operator, _format_ratio(target))})."
     )
 
 
 def _boolean_message(metric: MetricRef, observed: float) -> str:
     """
-    :param metric: Boolean metric that exceeded the threshold
+    :param metric: Boolean metric that passed the comparison
     :param observed: ``1.0`` when the metric is true, otherwise ``0.0``
     :return: User-facing sentence for a boolean rule
     """
@@ -550,16 +725,22 @@ def _boolean_message(metric: MetricRef, observed: float) -> str:
     return f"{_metric_label(metric)} was {value}."
 
 
-def _count_message(metric: MetricRef, observed: float, threshold: float) -> str:
+def _count_message(
+    metric: MetricRef,
+    observed: float,
+    operator: WarningOperator,
+    target: float,
+) -> str:
     """
-    :param metric: Count that exceeded the threshold
+    :param metric: Count that passed the comparison
     :param observed: Observed count
-    :param threshold: Configured count
+    :param operator: Comparison operator used against the target
+    :param target: Configured count
     :return: User-facing sentence for a rule on a count
     """
     return (
         f"{_metric_label(metric, integer=True)} was {_format_count(observed)} "
-        f"(threshold {_format_count(threshold)})."
+        f"({_target_phrase(operator, _format_count(target))})."
     )
 
 
@@ -567,19 +748,22 @@ def _absolute_message(
     metric: MetricRef,
     observed: float,
     count: int,
-    threshold: float,
+    operator: WarningOperator,
+    target: float,
 ) -> str:
     """
-    :param metric: Metric that exceeded the threshold
+    :param metric: Metric that passed the comparison
     :param observed: Observed value in seconds
     :param count: Number of samples in the metric
-    :param threshold: Configured threshold in seconds
+    :param operator: Comparison operator used against the target
+    :param target: Configured target in seconds
     :return: User-facing sentence for a single-metric rule
     """
     sample = "sample" if count == 1 else "samples"
     return (
         f"{_metric_label(metric)} was {_format_seconds(observed)} "
-        f"over {count} {sample} (threshold {_format_seconds(threshold)})."
+        f"over {count} {sample} "
+        f"({_target_phrase(operator, _format_seconds(target))})."
     )
 
 
@@ -627,7 +811,7 @@ def _format_value(value: float, integer: bool) -> str:
 
 def _format_count(value: float) -> str:
     """
-    :param value: Count, or a threshold or scaled value compared with one
+    :param value: Count, or a target or scaled value compared with one
     :return: A whole number without decimals, otherwise the value as given
     """
     return f"{value:.0f}" if value.is_integer() else str(value)
