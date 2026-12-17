@@ -110,7 +110,7 @@ def _load_ws_event(raw: str) -> dict[str, Any]:
     """Parse a JSON WebSocket text frame; raise RuntimeError on invalid JSON."""
     try:
         parsed: Any = json.loads(raw)
-    except (ValueError, TypeError) as exc:
+    except json.JSONDecodeError as exc:
         raise RuntimeError(f"Invalid JSON from realtime WebSocket: {exc}") from exc
     if not isinstance(parsed, dict):
         raise RuntimeError(

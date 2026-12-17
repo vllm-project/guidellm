@@ -42,7 +42,6 @@ from guidellm.data.schemas.conversation_graph_data import (
 )
 from guidellm.logger import logger
 from guidellm.schemas.data.deserializers import TraceDataArgs
-from guidellm.utils.imports import json
 from guidellm.utils.registry import RegistryMixin
 
 __all__ = [
@@ -436,14 +435,9 @@ class TraceExamplesIterable(_BaseExamplesIterable):
                 if self.config.calculate_requeue_delay:
                     derive_requeue_delays(graph_data)
                 samples_count += len(graph_data.turns)
-                payload = json.dumps(graph_data.model_dump(mode="json"))
                 yield (
                     samples_count,
-                    {
-                        "conversation_turns": (
-                            payload.decode() if isinstance(payload, bytes) else payload
-                        )
-                    },
+                    {"conversation_turns": graph_data.model_dump_json()},
                 )
                 self.format.reset()
             if math.isfinite(copy_min):

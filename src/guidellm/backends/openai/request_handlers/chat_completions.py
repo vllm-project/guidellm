@@ -415,7 +415,7 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             tools_value = tools_column[0]
             # JSON-serialized tool definitions (e.g. from synthetic data
             # generators that store tools as strings for HuggingFace Features
-            # compatibility). The project JSON utils can return bytes or str.
+            # compatibility).
             if isinstance(tools_value, str | bytes):
                 tools_value = json.loads(tools_value)
             if isinstance(tools_value, list):

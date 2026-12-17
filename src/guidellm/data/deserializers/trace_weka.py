@@ -186,8 +186,7 @@ def _weka_input_types(row: dict[str, Any]) -> list[Any]:
 
 
 def _serialized_tools(tools: list[dict[str, Any]] | None) -> str:
-    raw = json.dumps(tools or DEFAULT_SYNTHETIC_TOOLS)
-    return raw.decode() if isinstance(raw, bytes) else raw
+    return json.dumps(tools or DEFAULT_SYNTHETIC_TOOLS)
 
 
 def _classify_weka_tool_turn(
@@ -590,8 +589,7 @@ class WEKATraceFormat(TraceFormatBase):
         body = _generate_remaining_prompt(
             next(self._tool_response_sampler), processor, faker
         )
-        raw = json.dumps({"result": body})
-        return raw.decode() if isinstance(raw, bytes) else raw
+        return json.dumps({"result": body})
 
     def _unpack_conversation(
         self, conversation: Dataset
