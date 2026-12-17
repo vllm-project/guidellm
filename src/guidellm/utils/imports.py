@@ -48,7 +48,7 @@ class Jiter(JSONLike):
         """load from string or bytes"""
         try:
             return from_json(s, *args, **kwargs)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             raise self.JSONDecodeError(str(e), str(s), 0) from e
 
     def dumpb(self, obj: object, /, *args, **kwargs) -> bytes:
