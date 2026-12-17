@@ -356,19 +356,13 @@ class _SyntheticTextExamplesIterable(_BaseExamplesIterable):
                 columns["turn_type_column"] = ["server_tool_call"]
 
             if turn_idx in tool_call_turns:
-                tools_raw = json.dumps(tools_defs or DEFAULT_SYNTHETIC_TOOLS)
                 columns["tools_column"] = [
-                    tools_raw.decode() if isinstance(tools_raw, bytes) else tools_raw
+                    json.dumps(tools_defs or DEFAULT_SYNTHETIC_TOOLS)
                 ]
                 if tool_response_sampler is not None:
                     tr_tokens = next(tool_response_sampler)
                     body = self._create_prompt(tr_tokens, faker)
-                    response_raw = json.dumps({"result": body})
-                    tool_response = (
-                        response_raw.decode()
-                        if isinstance(response_raw, bytes)
-                        else response_raw
-                    )
+                    tool_response = json.dumps({"result": body})
                 else:
                     tool_response = settings.default_synthetic_tool_response
                 columns["tool_response_column"] = [tool_response]
@@ -449,12 +443,7 @@ class _SyntheticTextExamplesIterable(_BaseExamplesIterable):
                 )
 
         graph_data = ConversationGraphData(turns=turns)
-        payload = json.dumps(graph_data.model_dump(mode="json"))
-        return {
-            "conversation_turns": (
-                payload.decode() if isinstance(payload, bytes) else payload
-            )
-        }
+        return {"conversation_turns": graph_data.model_dump_json()}
 
     @property
     def is_typed(self) -> bool:

@@ -127,7 +127,7 @@ class WEKATraceFormatArgs(TraceDataArgs):
         if isinstance(v, str):
             try:
                 v = json.loads(v)
-            except (json.JSONDecodeError, ValueError) as err:
+            except json.JSONDecodeError as err:
                 raise ValueError(
                     f"tools string must be a JSON list of tool definitions, got {v!r}"
                 ) from err
