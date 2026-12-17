@@ -109,6 +109,12 @@ These metrics provide a breakdown of the overall request statuses, helping users
 - **Definition**: `turn_scheduling_delay` is Dispatch Delay minus Turn Predecessor Delay. It is the wait after the request was both due and no longer blocked by a predecessor, including time to deserialize the trace, time spent queued, and worker turnaround. Think time (`requeue_delay`) that runs past the target is included here. Trace replay ignores the dataset's trace-derived `requeue_delay` and keeps its own timestamp/idle-gap scheduling. Under the users profile this metric is null: the strategy targets the benchmark start like `throughput` (see [Applicability of Dispatch Delay and Scheduled Latency](#applicability-of-dispatch-delay-and-scheduled-latency)), so think time shows up as the gap between a response and the next turn's dispatch rather than as scheduling delay.
 - **Use Case**: Can indicate when GuideLLM could not keep up or the machine was undersized for the benchmark.
 
+### Dispatch Delay by Turn
+
+In JSON and YAML reports for multi-turn workloads, each entry in `metrics.turns` shows `request_dispatch_delay`, `turn_predecessor_delay`, and `turn_scheduling_delay` in seconds for its zero-based `turn_index`. The distributions use the same measurement window and request statuses as the run-wide metrics. Requests missing a target or dispatch time contribute no sample. All three fields are `null` for strategies without an arrival schedule.
+
+For example, if a turn was due at 12 s, its predecessor finished at 15 s, and it started at 17 s, the dispatch delay is 5 s. The predecessor accounts for 3 s and scheduling for 2 s. Use the dispatch delay distribution directly for percentiles, since the slowest predecessor and the longest scheduling delay can occur on different requests.
+
 ### Scheduled Latency
 
 - **Definition**: `request_scheduled_latency` is `request_end - targeted_start`: request latency measured from the scheduled arrival time rather than from dispatch. When all three timestamps are present it equals Dispatch Delay plus Request Latency.
