@@ -57,12 +57,13 @@ def _apply_tool_call_metrics(
 
     :param output_metrics: The mutable output metrics to update.
     :param tool_call_count: Number of tool calls in the response.
-    :param text: The generated text, or ``None`` for tool-only turns.
+    :param text: The generated text, or ``None`` or an empty string for tool-only
+        turns.
     """
     if not tool_call_count:
         return
     output_metrics.tool_call_count = tool_call_count
-    if text is None:  # tool-only turn
+    if not text:  # tool-only turn: content is null or empty
         output_metrics.tool_call_tokens = output_metrics.text_tokens
     else:  # mixed content + tool call turn
         output_metrics.mixed_content_tool_tokens = output_metrics.text_tokens
