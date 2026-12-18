@@ -11,10 +11,10 @@ let
     rustc = rust;
   };
   buildTools = [
-    pkgs.git
     pkgs.pkg-config
     rust
-  ];
+  ]
+  ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.patchelf ];
   runtimePrograms = [ pkgs.ffmpeg-headless ];
   runtimeLibraries =
     runtimePrograms
@@ -29,7 +29,7 @@ let
       (
         pkgs.lib.composeManyExtensions [
           inputs.pyproject-build-systems.overlays.wheel
-          # The workspace's locked build backends take precedence over the defaults.
+          # The workspace's locked build backends take precedence over the defaults
           (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
           (_final: prev: {
             guidellm = prev.guidellm.overrideAttrs (old: {
@@ -37,18 +37,33 @@ let
                 "out"
                 "dist"
               ];
-              # Build an sdist alongside the wheel already requested by the build hook.
+              # Build an sdist alongside the wheel already requested by the build hook
               uvBuildFlags = (old.uvBuildFlags or [ ]) ++ [ "--sdist" ];
-              # The native wheel links against libraries in the Nix store.
-              dontUsePyprojectInstallDistCheck = true;
-              # setup.py probes Git and uses its existing fallback without a .git directory.
               nativeBuildInputs =
                 (old.nativeBuildInputs or [ ])
                 ++ buildTools
                 ++ [
                   rustPlatform.cargoSetupHook
+                ]
+                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.autoPatchelfHook ];
+              # Patch the installed extension for Nix
+              buildInputs =
+                (old.buildInputs or [ ])
+                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+                  pkgs.stdenv.cc.cc.lib
                 ];
-              # Vendor the workspace dependencies for sandboxed setuptools-rust builds.
+              # Maturin's PEP 517 frontend defaults to native wheels unless explicit
+              env = (old.env or { }) // {
+                MATURIN_PEP517_ARGS = "--compatibility pypi";
+                # Let Maturin audit system-library dependencies without store RPATHs
+                NIX_DONT_SET_RPATH = "1";
+                NIX_NO_SELF_RPATH = "1";
+              };
+              # The Nix Python platform override bypasses wheel auditing
+              preBuild = (old.preBuild or "") + ''
+                unset _PYTHON_HOST_PLATFORM
+              '';
+              # Vendor the workspace dependencies for sandboxed builds
               cargoDeps = rustPlatform.importCargoLock {
                 lockFile = ../../Cargo.lock;
               };
