@@ -12,4 +12,5 @@ license = "Apache-2.0"
 repository = "https://github.com/vllm-project/guidellm"
 
 [workspace.dependencies]
-pyo3 = { version = "0.30.1", features = ["extension-module"] }
+# Keep the stable ABI baseline aligned with requires-python in pyproject.toml.
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311"] }
