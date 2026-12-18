@@ -1,0 +1,71 @@
+name: Distribution Artifacts
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: Package version
+        value: ${{ jobs.version.outputs.version }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-nix
+        with:
+          python-version: "3.11"
+      - name: Read Cargo version
+        id: version
+        shell: bash .github/actions/setup-nix/shell.sh {0}
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            system: x86_64-linux
+            sdist: true
+          - runner: ubuntu-26.04-arm
+            system: aarch64-linux
+            sdist: false
+          - runner: macos-26
+            system: aarch64-darwin
+            sdist: false
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash .github/actions/setup-nix/shell.sh {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-nix
+        with:
+          python-version: "3.13"
+      - name: Build Nix distributions
+        env:
+          INCLUDE_SDIST: ${{ matrix.sdist }}
+        run: |
+          output=$(nix build --no-write-lock-file --no-link --print-out-paths .#guidellm.dist)
+          mkdir -p dist
+          cp -v "$output"/*.whl dist/
+          if [[ "$INCLUDE_SDIST" == true ]]; then
+            cp -v "$output"/*.tar.gz dist/
+          fi
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.system }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90

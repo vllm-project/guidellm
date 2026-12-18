@@ -8,14 +8,13 @@ manifest-path = "rust/connector/Cargo.toml"
 python-source = "src"
 module-name = "guidellm._rust"
 bindings = "pyo3"
-compatibility = "manylinux_2_34"
 auditwheel = "repair"
 include = [
     { path = "LICENSE", format = "sdist" },
     { path = "tests/**/*", format = "sdist" },
     { path = "tox.ini", format = "sdist" },
+    { path = "uv.lock", format = "sdist" },
 ]
-exclude = ["src/guidellm/version.txt", "src/guidellm/version.py"]
 
 [tool.uv]
 # Rebuild the native extension when its sources or Cargo metadata change.
