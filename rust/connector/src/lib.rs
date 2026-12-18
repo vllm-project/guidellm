@@ -11,15 +11,11 @@ fn hello_world() -> &'static str {
 #[pyfunction]
 fn version_info(py: Python<'_>) -> PyResult<Py<PyDict>> {
     let dict = PyDict::new(py);
-    dict.set_item("git_sha", option_env!("VERGEN_GIT_SHA").unwrap_or("unknown"))?;
-    dict.set_item(
-        "git_branch",
-        option_env!("VERGEN_GIT_BRANCH").unwrap_or("unknown"),
-    )?;
-    dict.set_item(
-        "git_describe",
-        option_env!("VERGEN_GIT_DESCRIBE").unwrap_or("unknown"),
-    )?;
+    dict.set_item("version", env!("CARGO_PKG_VERSION"))?;
+    // Retain the original keys for consumers of the build metadata API.
+    dict.set_item("git_sha", "unknown")?;
+    dict.set_item("git_branch", "unknown")?;
+    dict.set_item("git_describe", "unknown")?;
     Ok(dict.into())
 }
 

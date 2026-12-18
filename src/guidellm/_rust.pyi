@@ -7,7 +7,7 @@ def hello_world() -> str:
     """
 
 def version_info() -> dict[str, str]:
-    """Return git metadata from the Rust build.
+    """Return the Cargo package version and compatibility metadata.
 
-    :returns: Build metadata, with "unknown" for values unavailable at build time.
+    :returns: The SemVer version and legacy Git fields set to "unknown".
     """

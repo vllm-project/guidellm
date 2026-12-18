@@ -1,20 +1,21 @@
 [build-system]
-requires = [
-    "setuptools >= 61.0",
-    "setuptools-git-versioning>=2.0,<3",
-    "setuptools-rust>=1.11.0",
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+
+[tool.maturin]
+manifest-path = "rust/connector/Cargo.toml"
+python-source = "src"
+module-name = "guidellm._rust"
+bindings = "pyo3"
+compatibility = "manylinux_2_34"
+auditwheel = "repair"
+include = [
+    { path = "LICENSE", format = "sdist" },
+    { path = "tests/**/*", format = "sdist" },
+    { path = "tox.ini", format = "sdist" },
 ]
-build-backend = "setuptools.build_meta"
-
-
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["*"]
-
-[tool.setuptools.package-data]
-guidellm = ["py.typed"]
-"guidellm.schemas.benchmark.scenarios" = ["*.json", "**/*.json"]
-"guidellm.benchmark.outputs.html_report" = ["*.html", "*.css", "*.js"]
+exclude = ["src/guidellm/version.txt", "src/guidellm/version.py"]
 
 [tool.uv]
 # Rebuild the native extension when its sources or Cargo metadata change.
@@ -120,9 +121,7 @@ vision = [
 [dependency-groups]
 build = [
     "build>=1.0.0",
-    "setuptools>=61.0",
-    "setuptools-git-versioning>=2.0,<3",
-    "setuptools-rust>=1.11.0",
+    "maturin>=1.16,<2",
 ]
 quality = [
     # code quality
@@ -187,7 +186,7 @@ issues = "https://github.com/vllm-project/guidellm/issues"
 docs = "https://github.com/vllm-project/guidellm/tree/main/docs"
 
 
-[project.entry-points.console_scripts]
+[project.scripts]
 guidellm = "guidellm.__main__:cli"
 
 
@@ -360,7 +359,6 @@ layers = [
   "settings",
 ]
 exhaustive = true
-exhaustive_ignores = ["version"]
 
 [[tool.importlinter.contracts]]
 name = "Check acyclic siblings on utility modules"

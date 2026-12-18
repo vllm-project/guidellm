@@ -1,6 +1,9 @@
 """Tests for the connector's native Rust extension module."""
 
+from importlib.metadata import version
+
 import pytest
+from packaging.version import Version
 
 from guidellm._rust import hello_world, version_info
 
@@ -23,12 +26,12 @@ class TestNativeRustExtension:
 
     @pytest.mark.smoke
     def test_version_info_returns_dict(self):
-        """Verify version_info returns dict with git metadata.
+        """Verify the native and installed Python versions agree.
 
         ## WRITTEN BY AI ##
         """
         info = version_info()
-        assert isinstance(info, dict)
-        assert "git_sha" in info
-        assert "git_branch" in info
-        assert "git_describe" in info
+        assert Version(info["version"]) == Version(version("guidellm"))
+        assert info["git_sha"] == "unknown"
+        assert info["git_branch"] == "unknown"
+        assert info["git_describe"] == "unknown"
