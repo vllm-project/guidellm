@@ -149,6 +149,7 @@ class TestWEKATraceFormat:
                 "timestamp_column",
                 "prompt_tokens_column",
                 "output_tokens_column",
+                "duration_column",
                 "hash_ids_column",
                 "hash_id_block_size",
                 "tools",
@@ -157,6 +158,7 @@ class TestWEKATraceFormat:
                 "tool_response_tokens_min",
                 "tool_response_tokens_max",
                 "max_context_len",
+                "calculate_requeue_delay",
             ),
             kwargs,
         )
@@ -460,6 +462,95 @@ class TestWEKATraceFormat:
             0.0,
             17.0,
         ]
+        assert [
+            turn.columns["request_duration_column"][0] for turn in turns
+        ] == pytest.approx([4.87, 2.87])
+
+    @pytest.mark.sanity
+    def test_custom_duration_column_maps_to_request_duration(
+        self, tmp_path: Path, deserializer, default_block_size
+    ):
+        """A custom duration column overrides the WEKA api_time default.
+
+        ## WRITTEN BY AI ##
+        """
+        trace = write_trace(
+            tmp_path,
+            '{"id": "conv0", "requests": ['
+            f'{{"t": 0.0, "in": {2 * default_block_size}, "out": 5, '
+            '"hash_ids": [1, 2], "input_types": ["text"], '
+            '"api_time": 4.0, "elapsed": 2.5}]}\n',
+        )
+        ds = self.deserialize(deserializer, trace, duration_column="elapsed")
+        turns = load_graph_turns(next(iter(ds)))
+        assert [
+            turn.columns["request_duration_column"][0] for turn in turns
+        ] == pytest.approx([2.5])
+
+    @pytest.mark.sanity
+    def test_derives_requeue_delay_from_timestamps(self, tmp_path: Path, deserializer):
+        """Multi-turn gaps become parent requeue delays by default.
+
+        ## WRITTEN BY AI ##
+        """
+        trace = write_trace(
+            tmp_path,
+            '{"id": "conv0", "requests": ['
+            '{"t": 0.0, "in": 128, "out": 5, "hash_ids": [1, 2], '
+            '"input_types": ["text"], "api_time": 1.0}, '
+            '{"t": 5.0, "in": 128, "out": 5, "hash_ids": [1, 2], '
+            '"input_types": ["text"], "api_time": 2.0}, '
+            '{"t": 15.0, "in": 128, "out": 5, "hash_ids": [1, 2], '
+            '"input_types": ["text"]}]}\n',
+        )
+        turns = load_graph_turns(next(iter(self.deserialize(deserializer, trace))))
+
+        assert [turn.node_id for turn in turns] == ["main_0", "main_1", "main_2"]
+        assert turns[0].columns["requeue_delay_column"] == pytest.approx([4.0])
+        assert turns[1].columns["requeue_delay_column"] == pytest.approx([8.0])
+        assert "requeue_delay_column" not in turns[2].columns
+
+    @pytest.mark.sanity
+    def test_derive_requeue_delay_can_be_disabled(self, tmp_path: Path, deserializer):
+        """Disabling the option leaves trace turns with no derived delay.
+
+        ## WRITTEN BY AI ##
+        """
+        trace = write_trace(
+            tmp_path,
+            '{"id": "conv0", "requests": ['
+            '{"t": 0.0, "in": 128, "out": 5, "hash_ids": [1, 2], '
+            '"input_types": ["text"], "api_time": 1.0}, '
+            '{"t": 5.0, "in": 128, "out": 5, "hash_ids": [1, 2], '
+            '"input_types": ["text"]}]}\n',
+        )
+        turns = load_graph_turns(
+            next(
+                iter(
+                    self.deserialize(deserializer, trace, calculate_requeue_delay=False)
+                )
+            )
+        )
+
+        assert all("requeue_delay_column" not in turn.columns for turn in turns)
+
+    @pytest.mark.sanity
+    def test_negative_api_time_raises(
+        self, tmp_path: Path, deserializer, default_block_size
+    ):
+        """A negative recorded duration is rejected during row validation.
+
+        ## WRITTEN BY AI ##
+        """
+        trace = write_trace(
+            tmp_path,
+            '{"id": "conv0", "requests": ['
+            f'{{"t": 0.0, "in": {default_block_size}, "out": 5, '
+            '"hash_ids": [1], "input_types": ["text"], "api_time": -1.0}]}\n',
+        )
+        ds = self.deserialize(deserializer, trace)
+        with pytest.raises(InvalidRowError, match="non-negative"):
+            next(iter(ds))
 
     @pytest.mark.sanity
     def test_incompatible_encoding_raises(

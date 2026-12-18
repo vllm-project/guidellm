@@ -4,14 +4,17 @@ import pytest
 
 from guidellm.data.deserializers.trace_session_timing import (
     TraceSessionTiming,
+    derive_requeue_delays,
     graph_max_timestamp,
     graph_min_timestamp,
     shift_graph_timestamps,
 )
 from guidellm.data.schemas.conversation_graph_data import (
     ConversationGraphData,
+    ConversationParentRef,
     ConversationTurnData,
 )
+from guidellm.schemas import RequestSettings
 
 
 def _graph_with_timestamps(
@@ -29,6 +32,88 @@ def _graph_with_timestamps(
             )
         )
     return ConversationGraphData(turns=turns)
+
+
+def _graph_with_timestamps_and_durations(
+    timestamps: list[float],
+    durations: list[float],
+) -> ConversationGraphData:
+    turns = []
+    for index, (timestamp, duration) in enumerate(
+        zip(timestamps, durations, strict=True)
+    ):
+        turns.append(
+            ConversationTurnData(
+                node_id=f"n{index}",
+                columns={
+                    "text_column": [f"t{index}"],
+                    "relative_timestamp_column": [timestamp],
+                    "request_duration_column": [duration],
+                },
+            )
+        )
+    return ConversationGraphData(turns=turns)
+
+
+def _graph_with_parent_chain(
+    timestamps: list[float],
+    durations: list[float],
+) -> ConversationGraphData:
+    turns: list[ConversationTurnData] = []
+    for index, (timestamp, duration) in enumerate(
+        zip(timestamps, durations, strict=True)
+    ):
+        parents: list[ConversationParentRef] = []
+        if index > 0:
+            parents.append(ConversationParentRef(parent_node_id=f"n{index - 1}"))
+        turns.append(
+            ConversationTurnData(
+                node_id=f"n{index}",
+                parents=parents,
+                columns={
+                    "text_column": [f"t{index}"],
+                    "relative_timestamp_column": [timestamp],
+                    "request_duration_column": [duration],
+                },
+            )
+        )
+    return ConversationGraphData(turns=turns)
+
+
+def _graph_with_parallel_branches(
+    parent_duration: float,
+    branch_duration: float,
+) -> ConversationGraphData:
+    return ConversationGraphData(
+        turns=[
+            ConversationTurnData(
+                node_id="root",
+                columns={
+                    "text_column": ["root"],
+                    "relative_timestamp_column": [0.0],
+                    "request_duration_column": [parent_duration],
+                },
+            ),
+            ConversationTurnData(
+                node_id="left",
+                parents=[ConversationParentRef(parent_node_id="root")],
+                columns={
+                    "text_column": ["left"],
+                    "relative_timestamp_column": [10.0],
+                    "request_duration_column": [branch_duration],
+                },
+            ),
+            ConversationTurnData(
+                node_id="right",
+                parents=[ConversationParentRef(parent_node_id="root")],
+                columns={
+                    "text_column": ["right"],
+                    "relative_timestamp_column": [10.0],
+                    "request_duration_column": [branch_duration + 3.0],
+                },
+            ),
+        ]
+    )
 
 
 def _relative_timestamps(graph: ConversationGraphData) -> list[float | None]:
@@ -249,6 +334,263 @@ class TestTraceSessionTimingMinConcurrentSessions:
         assert _relative_timestamps(sessions[2]) == pytest.approx([60.0])
         assert _relative_timestamps(sessions[3]) == pytest.approx([60.5])
 
+    @pytest.mark.smoke
+    def test_holds_lane_until_recorded_completion(self):
+        """A lane frees when the prior session completes, not when it starts.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps_and_durations([0.0, 10.0], [5.0, 5.0])
+        second = _graph_with_timestamps_and_durations([100.0, 110.0], [5.0, 5.0])
+        timing = TraceSessionTiming(min_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(second) == pytest.approx([15.0, 25.0])
+
+    @pytest.mark.sanity
+    def test_earlier_shift_clamped_at_zero(self):
+        """Pulling a session earlier cannot push raw timestamps below zero.
+
+        A child timestamp can precede its parent, so the occupancy start is the
+        earliest effective start. The shift is clamped at the earliest raw
+        timestamp to keep relative timestamps non-negative.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps_and_durations([0.0], [1.0])
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="root",
+                    columns={
+                        "text_column": ["root"],
+                        "relative_timestamp_column": [5.0],
+                        "request_duration_column": [1.0],
+                    },
+                ),
+                ConversationTurnData(
+                    node_id="child",
+                    parents=[ConversationParentRef(parent_node_id="root")],
+                    columns={
+                        "text_column": ["child"],
+                        "relative_timestamp_column": [2.0],
+                        "request_duration_column": [1.0],
+                    },
+                ),
+            ]
+        )
+        timing = TraceSessionTiming(min_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(graph)
+        assert _relative_timestamps(graph) == pytest.approx([3.0, 0.0])
+        assert graph_min_timestamp(graph) == pytest.approx(0.0)
+
+
+class TestTraceSessionTimingMaxConcurrentSessions:
+    @pytest.mark.smoke
+    def test_staggers_equal_sessions_starting_together(self):
+        """Sessions that all start at 0 are delayed into waves of size N.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+        ]
+        timing = TraceSessionTiming(max_concurrent_sessions=2)
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[0]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[1]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[2]) == pytest.approx([10.0, 20.0])
+        assert _relative_timestamps(sessions[3]) == pytest.approx([10.0, 20.0])
+
+    @pytest.mark.smoke
+    def test_does_not_delay_when_overlap_below_cap(self):
+        """Sessions already within the cap keep their original starts.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps([0.0, 40.0])
+        second = _graph_with_timestamps([0.0, 10.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=2)
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(first) == pytest.approx([0.0, 40.0])
+        assert _relative_timestamps(second) == pytest.approx([0.0, 10.0])
+
+    @pytest.mark.smoke
+    def test_preserves_intra_session_spacing(self):
+        """Delaying shifts a session as a unit.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps([0.0, 10.0])
+        second = _graph_with_timestamps([0.0, 5.0, 10.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(second) == pytest.approx([10.0, 15.0, 20.0])
+
+    @pytest.mark.smoke
+    def test_unset_is_noop(self):
+        """Faithful replay leaves session starts unchanged when unset.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps([0.0, 10.0])
+        second = _graph_with_timestamps([0.0, 10.0])
+        timing = TraceSessionTiming()
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(first) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(second) == pytest.approx([0.0, 10.0])
+
+    @pytest.mark.smoke
+    def test_does_not_collapse_zero_duration_sessions(self):
+        """Single-turn sessions keep distinct arrivals instead of spreading apart.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps([0.0]),
+            _graph_with_timestamps([0.5]),
+            _graph_with_timestamps([0.0]),
+            _graph_with_timestamps([0.5]),
+        ]
+        timing = TraceSessionTiming(max_concurrent_sessions=2)
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[0]) == pytest.approx([0.0])
+        assert _relative_timestamps(sessions[1]) == pytest.approx([0.5])
+        assert _relative_timestamps(sessions[2]) == pytest.approx([0.0])
+        assert _relative_timestamps(sessions[3]) == pytest.approx([0.5])
+
+    @pytest.mark.smoke
+    def test_staggers_single_turn_sessions_by_recorded_duration(self):
+        """Equal start times with duration occupy lanes until api_time elapses.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps_and_durations([0.0], [10.0]),
+            _graph_with_timestamps_and_durations([0.0], [10.0]),
+            _graph_with_timestamps_and_durations([0.0], [10.0]),
+            _graph_with_timestamps_and_durations([0.0], [10.0]),
+        ]
+        timing = TraceSessionTiming(max_concurrent_sessions=2)
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[0]) == pytest.approx([0.0])
+        assert _relative_timestamps(sessions[1]) == pytest.approx([0.0])
+        assert _relative_timestamps(sessions[2]) == pytest.approx([10.0])
+        assert _relative_timestamps(sessions[3]) == pytest.approx([10.0])
+
+    @pytest.mark.smoke
+    def test_holds_lane_for_serial_chain_with_equal_timestamps(self):
+        """A chain at one timestamp holds the lane for the sum of durations.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_parent_chain([0.0, 0.0], [5.0, 3.0])
+        second = _graph_with_timestamps_and_durations([0.0], [1.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(second) == pytest.approx([8.0])
+
+    @pytest.mark.smoke
+    def test_holds_lane_for_longest_parallel_branch(self):
+        """Parallel branches extend occupancy to the longest completion time.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_parallel_branches(parent_duration=2.0, branch_duration=5.0)
+        second = _graph_with_timestamps_and_durations([0.0], [1.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(second)
+        # root ends at 2; the longer branch ends at 10 + 8
+        assert _relative_timestamps(second) == pytest.approx([18.0])
+
+    @pytest.mark.sanity
+    def test_holds_lane_for_reversed_parent_chain(self):
+        """The fixpoint converges when children are listed before parents.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_parent_chain([0.0, 0.0], [5.0, 3.0])
+        first.turns.reverse()
+        second = _graph_with_timestamps_and_durations([0.0], [1.0])
+        timing = TraceSessionTiming(max_concurrent_sessions=1)
+        timing.apply(first)
+        timing.apply(second)
+        assert _relative_timestamps(second) == pytest.approx([8.0])
+
+    @pytest.mark.sanity
+    def test_waits_for_insertion_lane_predecessor_with_unequal_durations(self):
+        """Lane order follows placement, so the third session waits for the first.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps_and_durations([0.0], [100.0]),
+            _graph_with_timestamps_and_durations([0.0], [1.0]),
+            _graph_with_timestamps_and_durations([0.0], [1.0]),
+        ]
+        timing = TraceSessionTiming(max_concurrent_sessions=2)
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[2]) == pytest.approx([100.0])
+
+
+class TestTraceSessionTimingMinMaxConcurrentSessions:
+    @pytest.mark.smoke
+    def test_min_pulls_sequential_trace(self):
+        """min packs a sequential trace onto N lanes.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([20.0, 30.0]),
+            _graph_with_timestamps([40.0, 50.0]),
+        ]
+        timing = TraceSessionTiming(
+            min_concurrent_sessions=2, max_concurrent_sessions=4
+        )
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[0]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[1]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[2]) == pytest.approx([10.0, 20.0])
+
+    @pytest.mark.smoke
+    def test_max_delays_simultaneous_trace(self):
+        """max staggers sessions that all start together.
+
+        ## WRITTEN BY AI ##
+        """
+        sessions = [
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+            _graph_with_timestamps([0.0, 10.0]),
+        ]
+        timing = TraceSessionTiming(
+            min_concurrent_sessions=2, max_concurrent_sessions=4
+        )
+        for session in sessions:
+            timing.apply(session)
+        assert _relative_timestamps(sessions[0]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[1]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[2]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[3]) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(sessions[4]) == pytest.approx([10.0, 20.0])
+
 
 class TestTraceSessionTimingTimeScale:
     @pytest.mark.smoke
@@ -369,3 +711,228 @@ class TestPackAfterCopyPlacement:
         assert _relative_timestamps(copy0_second) == pytest.approx([0.0, 10.0])
         assert _relative_timestamps(copy1_first) == pytest.approx([0.0, 10.0])
         assert _relative_timestamps(copy1_second) == pytest.approx([10.0, 20.0])
+
+    @pytest.mark.sanity
+    def test_later_copy_delayed_when_max_one(self):
+        """A second copy placed at the prior end is delayed when max=1.
+
+        ## WRITTEN BY AI ##
+        """
+        first = _graph_with_timestamps([0.0, 10.0])
+        second = _graph_with_timestamps([0.0, 10.0])
+        packer = TraceSessionTiming(max_concurrent_sessions=1)
+        TraceSessionTiming().apply_wait_caps(first)
+        shift_graph_timestamps(first, 0.0)
+        packer.apply_pack(first)
+        TraceSessionTiming().apply_wait_caps(second)
+        shift_graph_timestamps(second, 10.0)
+        packer.apply_pack(second)
+        assert _relative_timestamps(first) == pytest.approx([0.0, 10.0])
+        assert _relative_timestamps(second) == pytest.approx([10.0, 20.0])
+
+
+class TestDeriveRequeueDelays:
+    """Derive between-turn delays from the trace timeline.
+
+    ## WRITTEN BY AI ##
+    """
+
+    @pytest.mark.sanity
+    def test_linear_chain_writes_delay_on_parent(self):
+        """Each gap is stored on the parent that unlocks the next turn.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = _graph_with_parent_chain([0.0, 5.0, 12.0], [1.0, 2.0, 3.0])
+
+        derive_requeue_delays(graph)
+
+        assert graph.turns[0].columns["requeue_delay_column"] == pytest.approx([4.0])
+        assert graph.turns[1].columns["requeue_delay_column"] == pytest.approx([5.0])
+        assert "requeue_delay_column" not in graph.turns[2].columns
+
+    @pytest.mark.sanity
+    def test_zero_and_negative_gaps_are_omitted(self):
+        """A child that starts inside its parent's duration gets no delay.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = _graph_with_parent_chain([0.0, 3.0, 4.0], [5.0, 1.0, 0.0])
+
+        derive_requeue_delays(graph)
+
+        assert "requeue_delay_column" not in graph.turns[0].columns
+        assert "requeue_delay_column" not in graph.turns[1].columns
+
+    @pytest.mark.sanity
+    def test_missing_duration_uses_timestamp_gap(self):
+        """Without durations, the full timestamp delta becomes the delay.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="n0",
+                    columns={"relative_timestamp_column": [0.0]},
+                ),
+                ConversationTurnData(
+                    node_id="n1",
+                    parents=[ConversationParentRef(parent_node_id="n0")],
+                    columns={"relative_timestamp_column": [5.0]},
+                ),
+            ]
+        )
+
+        derive_requeue_delays(graph)
+
+        assert graph.turns[0].columns["requeue_delay_column"] == pytest.approx([5.0])
+
+    @pytest.mark.sanity
+    def test_join_uses_latest_parent_end(self):
+        """A join gap is measured from the last recorded parent end.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="a",
+                    columns={
+                        "relative_timestamp_column": [0.0],
+                        "request_duration_column": [1.0],
+                    },
+                ),
+                ConversationTurnData(
+                    node_id="b",
+                    columns={
+                        "relative_timestamp_column": [5.0],
+                        "request_duration_column": [2.0],
+                    },
+                ),
+                ConversationTurnData(
+                    node_id="j",
+                    parents=[
+                        ConversationParentRef(parent_node_id="a"),
+                        ConversationParentRef(parent_node_id="b"),
+                    ],
+                    columns={"relative_timestamp_column": [9.0]},
+                ),
+            ]
+        )
+
+        derive_requeue_delays(graph)
+
+        assert graph.turns[0].columns["requeue_delay_column"] == pytest.approx([2.0])
+        assert graph.turns[1].columns["requeue_delay_column"] == pytest.approx([2.0])
+
+    @pytest.mark.sanity
+    def test_fan_out_uses_smallest_positive_gap(self):
+        """A fork keeps the earliest branch's think time on the parent.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="p",
+                    columns={
+                        "relative_timestamp_column": [0.0],
+                        "request_duration_column": [1.0],
+                    },
+                ),
+                ConversationTurnData(
+                    node_id="a",
+                    parents=[ConversationParentRef(parent_node_id="p")],
+                    columns={"relative_timestamp_column": [3.0]},
+                ),
+                ConversationTurnData(
+                    node_id="b",
+                    parents=[ConversationParentRef(parent_node_id="p")],
+                    columns={"relative_timestamp_column": [9.0]},
+                ),
+            ]
+        )
+
+        derive_requeue_delays(graph)
+
+        assert graph.turns[0].columns["requeue_delay_column"] == pytest.approx([2.0])
+
+    @pytest.mark.sanity
+    def test_explicit_delay_is_preserved(self):
+        """An explicit requeue_delay column wins over a derived value.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = _graph_with_parent_chain([0.0, 5.0], [1.0, 1.0])
+        graph.turns[0].columns["requeue_delay_column"] = [99.0]
+
+        derive_requeue_delays(graph)
+
+        assert graph.turns[0].columns["requeue_delay_column"] == [99.0]
+        assert "requeue_delay_column" not in graph.turns[1].columns
+
+    @pytest.mark.sanity
+    def test_explicit_parent_settings_delay_is_preserved(self):
+        """An explicit parent requeue_delay setting wins over a derived value.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = _graph_with_parent_chain([0.0, 5.0], [1.0, 1.0])
+        graph.turns[0].settings = RequestSettings(requeue_delay=42.0)
+
+        derive_requeue_delays(graph)
+
+        parent_settings = graph.turns[0].settings
+        assert parent_settings is not None
+        assert "requeue_delay_column" not in graph.turns[0].columns
+        assert parent_settings.requeue_delay == pytest.approx(42.0)
+        assert "requeue_delay_column" not in graph.turns[1].columns
+
+    @pytest.mark.sanity
+    def test_dangling_parent_is_skipped(self):
+        """A parent reference outside the graph does not produce a delay.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="n0",
+                    parents=[ConversationParentRef(parent_node_id="missing")],
+                    columns={"relative_timestamp_column": [5.0]},
+                ),
+            ]
+        )
+
+        derive_requeue_delays(graph)
+
+        assert "requeue_delay_column" not in graph.turns[0].columns
+
+    @pytest.mark.sanity
+    def test_child_before_parent_is_order_independent(self):
+        """Turn list order does not affect the derived parent delay.
+
+        ## WRITTEN BY AI ##
+        """
+        graph = ConversationGraphData(
+            turns=[
+                ConversationTurnData(
+                    node_id="n1",
+                    parents=[ConversationParentRef(parent_node_id="n0")],
+                    columns={"relative_timestamp_column": [5.0]},
+                ),
+                ConversationTurnData(
+                    node_id="n0",
+                    columns={
+                        "relative_timestamp_column": [0.0],
+                        "request_duration_column": [1.0],
+                    },
+                ),
+            ]
+        )
+
+        derive_requeue_delays(graph)
+
+        n0 = next(turn for turn in graph.turns if turn.node_id == "n0")
+        assert n0.columns["requeue_delay_column"] == pytest.approx([4.0])

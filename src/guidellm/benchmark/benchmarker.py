@@ -29,7 +29,6 @@ from guidellm.logger import logger
 from guidellm.scheduler import (
     BackendInterface,
     Constraint,
-    DatasetIterT,
     Environment,
     RequestT,
     ResponseT,
@@ -37,6 +36,7 @@ from guidellm.scheduler import (
     SchedulingStrategy,
     prefetch_requests,
 )
+from guidellm.schemas import DatasetIterT
 from guidellm.schemas.benchmark import GoodputSLO, TransientPhaseConfig
 from guidellm.schemas.benchmark.warnings import (
     WarningRuleArgs,

@@ -6,8 +6,8 @@ import json
 import os
 
 import httpx2
+import httpx2_respx
 import pytest
-import respx
 
 from guidellm.data.deserializers.speed_bench import (
     HF_AUTH_CHECK_URL,
@@ -347,22 +347,22 @@ def test_hf_token_env_noop_without_token(monkeypatch):
 
 
 @pytest.mark.smoke
-def test_preflight_passes_on_200(httpx2_mock: respx.Router):
+def test_preflight_passes_on_200(respx_mock: httpx2_respx.Router):
     """A 200 from the auth-check endpoint allows resolution to proceed.
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=200)
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=200)
     SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
 
 
 @pytest.mark.smoke
-def test_preflight_sends_bearer_token(httpx2_mock: respx.Router):
+def test_preflight_sends_bearer_token(respx_mock: httpx2_respx.Router):
     """The resolved token is sent as a Bearer Authorization header.
 
     ## WRITTEN BY AI ##
     """
-    route = httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
+    route = respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
         status_code=200
     )
     SpeedBenchDatasetDeserializer._preflight_hf_access("hf_tok123")
@@ -372,12 +372,12 @@ def test_preflight_sends_bearer_token(httpx2_mock: respx.Router):
 
 
 @pytest.mark.sanity
-def test_preflight_omits_auth_header_without_token(httpx2_mock: respx.Router):
+def test_preflight_omits_auth_header_without_token(respx_mock: httpx2_respx.Router):
     """With no token, no Authorization header is sent.
 
     ## WRITTEN BY AI ##
     """
-    route = httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
+    route = respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
         status_code=200
     )
     SpeedBenchDatasetDeserializer._preflight_hf_access(None)
@@ -385,23 +385,23 @@ def test_preflight_omits_auth_header_without_token(httpx2_mock: respx.Router):
 
 
 @pytest.mark.sanity
-def test_preflight_401_without_token_asks_for_one(httpx2_mock: respx.Router):
+def test_preflight_401_without_token_asks_for_one(respx_mock: httpx2_respx.Router):
     """A 401 with no token yields a 'no token found' message.
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
     with pytest.raises(DataNotSupportedError, match="No Hugging Face token found"):
         SpeedBenchDatasetDeserializer._preflight_hf_access(None)
 
 
 @pytest.mark.sanity
-def test_preflight_401_with_token_reports_invalid(httpx2_mock: respx.Router):
+def test_preflight_401_with_token_reports_invalid(respx_mock: httpx2_respx.Router):
     """A 401 with a token reports it as invalid/expired, token-free.
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
     with pytest.raises(DataNotSupportedError) as excinfo:
         SpeedBenchDatasetDeserializer._preflight_hf_access("hf_bad")
     assert "invalid or expired" in str(excinfo.value)
@@ -409,33 +409,33 @@ def test_preflight_401_with_token_reports_invalid(httpx2_mock: respx.Router):
 
 
 @pytest.mark.sanity
-def test_preflight_403_reports_terms_not_accepted(httpx2_mock: respx.Router):
+def test_preflight_403_reports_terms_not_accepted(respx_mock: httpx2_respx.Router):
     """A 403 reports authorization failure (terms not accepted).
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=403)
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=403)
     with pytest.raises(DataNotSupportedError, match="not authorized"):
         SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
 
 
 @pytest.mark.sanity
-def test_preflight_transient_5xx_proceeds(httpx2_mock: respx.Router):
+def test_preflight_transient_5xx_proceeds(respx_mock: httpx2_respx.Router):
     """A 5xx is transient: the preflight logs and proceeds (no raise).
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=503)
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=503)
     SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
 
 
 @pytest.mark.sanity
-def test_preflight_network_error_proceeds(httpx2_mock: respx.Router):
+def test_preflight_network_error_proceeds(respx_mock: httpx2_respx.Router):
     """A transport error is non-fatal: the preflight proceeds (no raise).
 
     ## WRITTEN BY AI ##
     """
-    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").mock(
+    respx_mock.route(url=HF_AUTH_CHECK_URL, method="GET").mock(
         side_effect=httpx2.ConnectError("boom")
     )
     SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")

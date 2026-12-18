@@ -42,6 +42,7 @@ from guidellm.schemas import (
 )
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from guidellm.utils.imports import json
+from guidellm.utils.secrets import mask_request_kwargs, mask_url_credentials
 
 __all__ = [
     "OpenAIWebSocketBackend",
@@ -182,14 +183,14 @@ class OpenAIWebSocketBackend(Backend):
         :return: Dict of target, model, WebSocket path, timeouts, and validation opts.
         """
         return {
-            "target": self._args.target,
+            "target": mask_url_credentials(self._args.target),
             "model": self._resolved_model or self._args.model,
             "websocket_path": self.websocket_path,
             "chunk_samples": self._args.chunk_samples,
             "timeout": self._args.timeout,
             "timeout_connect": self._args.timeout_connect,
             "verify": self._args.verify,
-            "validate_backend": self.validate_backend,
+            "validate_backend": mask_request_kwargs(self.validate_backend),
         }
 
     def _parsed_target(self) -> ParseResult:

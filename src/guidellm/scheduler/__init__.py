@@ -31,8 +31,6 @@ from .scheduler import Scheduler, prefetch_requests
 from .schemas import (
     BackendInterface,
     BackendT,
-    ConversationT,
-    DatasetIterT,
     HistoryT,
     RequestDataT,
     RequestT,
@@ -48,10 +46,10 @@ from .strategies import (
     ConcurrentStrategy,
     SchedulingStrategy,
     StrategyT,
-    StrategyType,
     SynchronousStrategy,
     ThroughputStrategy,
     TraceReplayStrategy,
+    UsersStrategy,
 )
 from .worker import WorkerProcess
 from .worker_group import WorkerProcessGroup
@@ -65,8 +63,6 @@ __all__ = [
     "Constraint",
     "ConstraintInitializer",
     "ConstraintsInitializerFactory",
-    "ConversationT",
-    "DatasetIterT",
     "Environment",
     "HistoryT",
     "MaxDurationConstraint",
@@ -90,11 +86,11 @@ __all__ = [
     "SchedulingStrategy",
     "SerializableConstraintInitializer",
     "StrategyT",
-    "StrategyType",
     "SynchronousStrategy",
     "ThroughputStrategy",
     "TraceReplayStrategy",
     "UnserializableConstraintInitializer",
+    "UsersStrategy",
     "WorkerProcess",
     "WorkerProcessGroup",
     "prefetch_requests",
