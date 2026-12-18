@@ -9,7 +9,7 @@ let
     pkgs.git
     pkgs.pkg-config
   ];
-  runtimePrograms = [ pkgs.ffmpeg ];
+  runtimePrograms = [ pkgs.ffmpeg-headless ];
   runtimeLibraries =
     runtimePrograms
     ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
