@@ -5,9 +5,15 @@
   workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; },
 }:
 let
+  rust = pkgs.rust-bin.stable.latest.default;
+  rustPlatform = pkgs.makeRustPlatform {
+    cargo = rust;
+    rustc = rust;
+  };
   buildTools = [
     pkgs.git
     pkgs.pkg-config
+    rust
   ];
   runtimePrograms = [ pkgs.ffmpeg-headless ];
   runtimeLibraries =
@@ -33,8 +39,19 @@ let
               ];
               # Build an sdist alongside the wheel already requested by the build hook.
               uvBuildFlags = (old.uvBuildFlags or [ ]) ++ [ "--sdist" ];
+              # The native wheel links against libraries in the Nix store.
+              dontUsePyprojectInstallDistCheck = true;
               # setup.py probes Git and uses its existing fallback without a .git directory.
-              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools;
+              nativeBuildInputs =
+                (old.nativeBuildInputs or [ ])
+                ++ buildTools
+                ++ [
+                  rustPlatform.cargoSetupHook
+                ];
+              # Vendor the workspace dependencies for sandboxed setuptools-rust builds.
+              cargoDeps = rustPlatform.importCargoLock {
+                lockFile = ../../Cargo.lock;
+              };
               meta = (old.meta or { }) // {
                 mainProgram = "guidellm";
               };
