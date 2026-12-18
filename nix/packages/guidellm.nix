@@ -27,7 +27,10 @@ let
           (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
           (_final: prev: {
             guidellm = prev.guidellm.overrideAttrs (old: {
-              outputs = [ "out" "dist" ];
+              outputs = [
+                "out"
+                "dist"
+              ];
               # Build an sdist alongside the wheel already requested by the build hook.
               uvBuildFlags = (old.uvBuildFlags or [ ]) ++ [ "--sdist" ];
               # setup.py probes Git and uses its existing fallback without a .git directory.
@@ -51,8 +54,10 @@ in
     # mkApplication does not inherit the Python package's build inputs.
     nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools ++ [ pkgs.makeWrapper ];
     buildInputs = (old.buildInputs or [ ]) ++ runtimeLibraries;
-    # Preserve library outputs for the uv-managed development environment.
     passthru = (old.passthru or { }) // {
+      # Let variant generation reuse Blueprint's pkgs and this workspace.
+      inherit pkgs workspace;
+      # Preserve library outputs for the uv-managed development environment.
       inherit runtimeLibraries;
       dist = pythonSet.guidellm.dist;
     };

@@ -34,9 +34,13 @@
     in
     blueprint
     // {
-      # Expose discovered Python variants alongside Blueprint's default package
       packages = builtins.mapAttrs (
-        system: packages: packages // blueprint.lib.mkAllGuidellm inputs.nixpkgs.legacyPackages.${system}
+        _system: packages:
+        packages
+        // blueprint.lib.mkGuidellmVariants {
+          package = packages.guidellm;
+          inherit (packages.guidellm) pkgs workspace;
+        }
       ) blueprint.packages;
     };
 }
