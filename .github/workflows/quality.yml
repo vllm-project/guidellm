@@ -7,6 +7,10 @@ on:
         required: true
         type: string
 
+defaults:
+  run:
+    shell: bash .github/actions/setup-nix/shell.sh {0}
+
 jobs:
   quality-checks:
     runs-on: ubuntu-latest
@@ -17,8 +21,6 @@ jobs:
         with:
           python-version: ${{ inputs.python }}
           tox-env: lint-check,type-check,docs-build
-      # NOTE: pre-commit is installed as a part of run-tox
       - name: Verify pre-commit checks
         run: |
-          SKIP=ruff-format uv run pre-commit run --all-files
-        shell: bash
+          SKIP=ruff-format uv run --no-sync pre-commit run --all-files
