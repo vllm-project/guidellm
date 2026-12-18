@@ -268,6 +268,28 @@ guidellm run \
   --data kind=speed_bench,source=path/to/resolved_speed_bench.jsonl
 ```
 
+#### Hugging Face Authentication
+
+Resolving SPEED-Bench requires downloading its source datasets, one of which (`cais/hle`) is **gated** on Hugging Face. You must both authenticate with a valid token **and** accept the dataset's terms at <https://huggingface.co/datasets/cais/hle> (approval is automatic and granted per user). Before the (multi-GB) download begins, GuideLLM runs a lightweight preflight access check against the gated source so a missing, invalid, or unauthorized token fails in seconds rather than mid-resolution. The token is never logged, serialized, or written into benchmark reports.
+
+Provide the token using the same pattern as backend credentials — on the command line, from a file, or from the environment:
+
+```bash
+# Explicit token (avoid literal secrets in shell history where possible)
+guidellm run ... --data kind=speed_bench,config=qualitative,hf_token=hf_...
+
+# Credential file (preferred for production: secret files / secret-manager injection)
+guidellm run ... --data kind=speed_bench,config=qualitative,hf_token_file=/secrets/hf-token
+
+# Standard Hugging Face environment variable
+export HF_TOKEN="hf_..."
+guidellm run ... --data kind=speed_bench,config=qualitative
+```
+
+`hf_token` and `hf_token_file` are mutually exclusive. The token is resolved in this order: `hf_token`, then `hf_token_file`, then the `HF_TOKEN` environment variable, then any credential cached by `huggingface-cli login`. Surrounding whitespace is stripped from all sources. Prefer a scoped, read-only token. When reading from a pre-resolved `source` JSONL, no token is needed and the preflight check is skipped.
+
+Although `cais/hle` is currently the only gated source, the resolved token is applied to **every** source download for the duration of resolution (it is exported as the ambient `HF_TOKEN` credential that the `datasets` library attaches to each fetch). Supplying a token therefore also benefits the non-gated sources — authenticated requests avoid anonymous rate-limiting, and if any source becomes gated in the future, downloads keep working as long as your account has access — without any change to GuideLLM. The fast preflight targets `cais/hle` because it is the one source gated today and appears in every config; this mirrors the approach used by NVIDIA's AIPerf.
+
 #### Configuration Options
 
 - `config`: SPEED-Bench config to resolve. One of `qualitative`, `throughput_1k`, `throughput_2k`, `throughput_8k`, `throughput_16k`, `throughput_32k`, `throughput_100k`. Default: `qualitative`. (Aliases: `subset`, `hf_subset`.)
@@ -278,6 +300,8 @@ guidellm run \
 - `hf_dataset_name`: HuggingFace dataset identifier for the SPEED-Bench manifest. Default: `nvidia/SPEED-Bench`.
 - `hf_split`: SPEED-Bench manifest split. Default: `test`.
 - `revision`: Override the pinned SPEED-Bench manifest revision. Leave unset to use the pinned, reproducible default.
+- `hf_token`: Hugging Face access token used to resolve gated source datasets. Mutually exclusive with `hf_token_file`. Masked in logs and output. (Alias: `token`.) See [Hugging Face Authentication](#hugging-face-authentication).
+- `hf_token_file`: Path to a file containing a Hugging Face access token. Preferred for production. Mutually exclusive with `hf_token`. (Alias: `token_file`.)
 
 #### Notes
 

@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 
+import httpx2
 import pytest
+import respx
 
 from guidellm.data.deserializers.speed_bench import (
+    HF_AUTH_CHECK_URL,
     TURNS_PLACEHOLDER,
     SpeedBenchDatasetDeserializer,
 )
@@ -194,3 +198,244 @@ def test_no_category_skips_validation():
     ## WRITTEN BY AI ##
     """
     SpeedBenchDatasetDeserializer._validate_category("qualitative", None)
+
+
+# -- Hugging Face credential handling ---------------------------------------
+
+
+@pytest.mark.smoke
+def test_hf_token_inline_resolves_and_strips():
+    """An inline hf_token is resolved with surrounding whitespace stripped.
+
+    ## WRITTEN BY AI ##
+    """
+    args = SpeedBenchDataArgs(hf_token="  hf_abc  \n")
+    assert args.resolve_hf_token() == "hf_abc"
+
+
+@pytest.mark.smoke
+def test_hf_token_is_masked_in_repr_and_dump():
+    """The raw token never appears in repr/str or a model dump.
+
+    ## WRITTEN BY AI ##
+    """
+    args = SpeedBenchDataArgs(hf_token="hf_secret_value")
+    assert "hf_secret_value" not in repr(args)
+    assert "hf_secret_value" not in str(args)
+    assert "hf_secret_value" not in str(args.model_dump())
+
+
+@pytest.mark.sanity
+def test_hf_token_and_file_are_mutually_exclusive(tmp_path):
+    """Supplying both hf_token and hf_token_file is rejected.
+
+    ## WRITTEN BY AI ##
+    """
+    token_file = tmp_path / "tok"
+    token_file.write_text("hf_fromfile", encoding="utf-8")
+    with pytest.raises(ValueError, match="only one of 'hf_token' or 'hf_token_file'"):
+        SpeedBenchDataArgs(hf_token="hf_inline", hf_token_file=str(token_file))
+
+
+@pytest.mark.sanity
+def test_hf_token_file_is_read_and_stripped(tmp_path):
+    """hf_token_file contents are read and whitespace-stripped.
+
+    ## WRITTEN BY AI ##
+    """
+    token_file = tmp_path / "tok"
+    token_file.write_text("  hf_fromfile\n", encoding="utf-8")
+    args = SpeedBenchDataArgs(hf_token_file=str(token_file))
+    assert args.resolve_hf_token() == "hf_fromfile"
+
+
+@pytest.mark.sanity
+def test_hf_token_file_missing_raises(tmp_path):
+    """A non-existent hf_token_file raises a clear error on resolution.
+
+    ## WRITTEN BY AI ##
+    """
+    args = SpeedBenchDataArgs(hf_token_file=str(tmp_path / "does-not-exist"))
+    with pytest.raises(ValueError, match="Could not read SPEED-Bench 'hf_token_file'"):
+        args.resolve_hf_token()
+
+
+@pytest.mark.sanity
+def test_hf_token_file_empty_raises(tmp_path):
+    """An empty (whitespace-only) hf_token_file raises a clear error.
+
+    ## WRITTEN BY AI ##
+    """
+    token_file = tmp_path / "tok"
+    token_file.write_text("   \n", encoding="utf-8")
+    args = SpeedBenchDataArgs(hf_token_file=str(token_file))
+    with pytest.raises(ValueError, match="is empty after stripping"):
+        args.resolve_hf_token()
+
+
+@pytest.mark.sanity
+def test_hf_token_falls_back_to_env(monkeypatch):
+    """With no inline token or file, HF_TOKEN env var is used (stripped).
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.setenv("HF_TOKEN", "  hf_fromenv\n")
+    args = SpeedBenchDataArgs()
+    assert args.resolve_hf_token() == "hf_fromenv"
+
+
+@pytest.mark.sanity
+def test_hf_token_inline_takes_precedence_over_env(monkeypatch):
+    """An inline token wins over the HF_TOKEN env var.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.setenv("HF_TOKEN", "hf_fromenv")
+    args = SpeedBenchDataArgs(hf_token="hf_inline")
+    assert args.resolve_hf_token() == "hf_inline"
+
+
+@pytest.mark.sanity
+def test_hf_token_none_when_unset(monkeypatch):
+    """Resolution returns None when no source provides a token.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert SpeedBenchDataArgs().resolve_hf_token() is None
+
+
+# -- HF_TOKEN environment scoping -------------------------------------------
+
+
+@pytest.mark.sanity
+def test_hf_token_env_sets_and_restores(monkeypatch):
+    """The context manager exports then restores a prior HF_TOKEN value.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.setenv("HF_TOKEN", "prior")
+    with SpeedBenchDatasetDeserializer._hf_token_env("scoped"):
+        assert os.environ["HF_TOKEN"] == "scoped"
+    assert os.environ["HF_TOKEN"] == "prior"
+
+
+@pytest.mark.sanity
+def test_hf_token_env_unsets_when_absent(monkeypatch):
+    """When HF_TOKEN was unset, the context manager removes it again.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    with SpeedBenchDatasetDeserializer._hf_token_env("scoped"):
+        assert os.environ["HF_TOKEN"] == "scoped"
+    assert "HF_TOKEN" not in os.environ
+
+
+@pytest.mark.sanity
+def test_hf_token_env_noop_without_token(monkeypatch):
+    """A None token leaves the environment untouched.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    with SpeedBenchDatasetDeserializer._hf_token_env(None):
+        assert "HF_TOKEN" not in os.environ
+
+
+# -- Preflight gated-source access check -------------------------------------
+
+
+@pytest.mark.smoke
+def test_preflight_passes_on_200(httpx2_mock: respx.Router):
+    """A 200 from the auth-check endpoint allows resolution to proceed.
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=200)
+    SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
+
+
+@pytest.mark.smoke
+def test_preflight_sends_bearer_token(httpx2_mock: respx.Router):
+    """The resolved token is sent as a Bearer Authorization header.
+
+    ## WRITTEN BY AI ##
+    """
+    route = httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
+        status_code=200
+    )
+    SpeedBenchDatasetDeserializer._preflight_hf_access("hf_tok123")
+    assert route.called
+    request = route.calls.last.request
+    assert request.headers["Authorization"] == "Bearer hf_tok123"
+
+
+@pytest.mark.sanity
+def test_preflight_omits_auth_header_without_token(httpx2_mock: respx.Router):
+    """With no token, no Authorization header is sent.
+
+    ## WRITTEN BY AI ##
+    """
+    route = httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(
+        status_code=200
+    )
+    SpeedBenchDatasetDeserializer._preflight_hf_access(None)
+    assert "Authorization" not in route.calls.last.request.headers
+
+
+@pytest.mark.sanity
+def test_preflight_401_without_token_asks_for_one(httpx2_mock: respx.Router):
+    """A 401 with no token yields a 'no token found' message.
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
+    with pytest.raises(DataNotSupportedError, match="No Hugging Face token found"):
+        SpeedBenchDatasetDeserializer._preflight_hf_access(None)
+
+
+@pytest.mark.sanity
+def test_preflight_401_with_token_reports_invalid(httpx2_mock: respx.Router):
+    """A 401 with a token reports it as invalid/expired, token-free.
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=401)
+    with pytest.raises(DataNotSupportedError) as excinfo:
+        SpeedBenchDatasetDeserializer._preflight_hf_access("hf_bad")
+    assert "invalid or expired" in str(excinfo.value)
+    assert "hf_bad" not in str(excinfo.value)
+
+
+@pytest.mark.sanity
+def test_preflight_403_reports_terms_not_accepted(httpx2_mock: respx.Router):
+    """A 403 reports authorization failure (terms not accepted).
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=403)
+    with pytest.raises(DataNotSupportedError, match="not authorized"):
+        SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
+
+
+@pytest.mark.sanity
+def test_preflight_transient_5xx_proceeds(httpx2_mock: respx.Router):
+    """A 5xx is transient: the preflight logs and proceeds (no raise).
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").respond(status_code=503)
+    SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
+
+
+@pytest.mark.sanity
+def test_preflight_network_error_proceeds(httpx2_mock: respx.Router):
+    """A transport error is non-fatal: the preflight proceeds (no raise).
+
+    ## WRITTEN BY AI ##
+    """
+    httpx2_mock.route(url=HF_AUTH_CHECK_URL, method="GET").mock(
+        side_effect=httpx2.ConnectError("boom")
+    )
+    SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")

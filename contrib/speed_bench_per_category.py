@@ -78,6 +78,19 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
         default="guidellm",
         help="guidellm executable to invoke (default: 'guidellm' on PATH).",
     )
+    token_group = parser.add_mutually_exclusive_group()
+    token_group.add_argument(
+        "--hf-token",
+        help="Hugging Face access token for gated SPEED-Bench sources. Mutually "
+        "exclusive with --hf-token-file. If neither is given, the HF_TOKEN "
+        "environment variable (inherited by each run) or a cached "
+        "'huggingface-cli login' credential is used.",
+    )
+    token_group.add_argument(
+        "--hf-token-file",
+        help="Path to a file containing a Hugging Face access token. Mutually "
+        "exclusive with --hf-token.",
+    )
     return parser.parse_known_args(argv)
 
 
@@ -94,6 +107,15 @@ def main(argv: list[str] | None = None) -> int:
     out_root = Path(args.output_dir)
     failures: list[str] = []
 
+    # Build the credential suffix once; it is identical for every category run.
+    # The token is passed through to each 'guidellm run' as a --data field so the
+    # deserializer's preflight check and loader both receive it.
+    token_suffix = ""
+    if args.hf_token:
+        token_suffix = f",hf_token={args.hf_token}"
+    elif args.hf_token_file:
+        token_suffix = f",hf_token_file={args.hf_token_file}"
+
     for category in categories:
         run_dir = out_root / f"{args.config}_{category}"
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -103,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             "--backend",
             f"kind=openai_http,target={args.target},model={args.model}",
             "--data",
-            f"kind=speed_bench,config={args.config},category={category}",
+            f"kind=speed_bench,config={args.config},category={category}{token_suffix}",
             "--profile",
             f"kind={args.profile}" if "=" not in args.profile else args.profile,
             "--constraint",
