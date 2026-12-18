@@ -118,6 +118,8 @@ guidellm run \
 
 The `--metrics` option also accepts `prefer_response_metrics` (default `true`), which controls whether server-reported token counts are preferred over client-calculated counts when both are available. This rarely needs to be changed.
 
+When a response has no token usage, its output tokens are counted from the response text (reasoning and content) with the configured `--tokenizer` once the benchmark's requests finish, and a warning is logged. Responses with no text, such as tool-call-only responses, are not counted, and with `prefer_response_metrics` set to `false` the requested output length is kept. Live progress during the run still uses the requested output length for those responses. If the tokenizer cannot be loaded, output token counts fall back to the requested output length, which overstates throughput when generation stops early.
+
 ### Reloading Results
 
 Use `guidellm export` to load a saved JSON or YAML report and generate new outputs. GuideLLM uses the format specified by a `.json`, `.yaml`, or `.yml` extension. For other filenames, it detects the format from the file contents.
