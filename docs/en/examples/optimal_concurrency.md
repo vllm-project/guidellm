@@ -10,7 +10,7 @@ Determine the maximum number of concurrent users your LLM server can handle befo
 
 ## Step 1: Run a Sweep
 
-The `sweep` profile automatically tests increasing load levels; starting from a single sequential request, ramping up to maximum throughput, and interpolating several rates in between.
+The `sweep` profile measures a synchronous baseline first and then runs a throughput strategy. It uses the measured request rates to choose the remaining steps, which run at interpolated target rates in requests per second. These are not fixed concurrency settings; use the reported concurrency as a starting point for the fixed-stream tests in Step 4.
 
 ```bash
 guidellm run \
@@ -46,7 +46,7 @@ As load increases across the sweep strategies, your server will pass through thr
 
 **Sweet spot**: Throughput is still climbing but gains are shrinking. TTFT p50 is creeping up but still acceptable. The server is efficiently batching requests. **This is where you want to operate.**
 
-**Over-saturated**: Throughput plateaus or drops. TTFT p99 spikes sharply. The request queue is growing faster than the server can handle. GuideLLM's over-saturation detector will stop the sweep here.
+**Over-saturated**: Throughput plateaus or drops. TTFT p99 spikes sharply. The request queue is growing faster than the server can handle. The command above does not enable automatic stopping for over-saturation. To skip remaining rate steps when the detector triggers during a rate step, add `--constraint kind=over_saturation,stopping_scope=all`. See [Over-Saturation Stopping](../guides/over_saturation_stopping.md).
 
 Look for the transition between the first and second zone — the point where TTFT p99 starts rising noticeably while throughput is still increasing. The strategy just before that transition is your optimal operating point.
 
