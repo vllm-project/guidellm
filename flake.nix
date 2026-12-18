@@ -37,10 +37,25 @@
       packages = builtins.mapAttrs (
         _system: packages:
         packages
-        // blueprint.lib.mkGuidellmVariants {
-          package = packages.guidellm;
+        // blueprint.lib.mkPythonVariants {
+          prefix = "guidellm-";
+          mkVariant =
+            python:
+            packages.guidellm.override {
+              inherit python;
+              inherit (packages.guidellm) workspace;
+            };
           inherit (packages.guidellm) pkgs workspace;
         }
       ) blueprint.packages;
+
+      devShells = builtins.mapAttrs (
+        system: shells:
+        shells
+        // blueprint.lib.mkPythonVariants {
+          inherit (blueprint.packages.${system}.guidellm) pkgs workspace;
+          mkVariant = python: shells.default.override { inherit python; };
+        }
+      ) blueprint.devShells;
     };
 }

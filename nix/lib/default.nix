@@ -1,11 +1,12 @@
 { inputs, ... }:
 {
-  # Create packaged versions of GuideLLM for all available Python interpreters
-  mkGuidellmVariants =
+  # Generate a set of Python variants for the given package
+  mkPythonVariants =
     {
       pkgs,
-      package,
       workspace,
+      mkVariant,
+      prefix ? "",
     }:
     let
       interpreters = inputs.pyproject-nix.lib.util.filterPythonInterpreters {
@@ -18,8 +19,8 @@
     in
     pkgs.lib.listToAttrs (
       map (python: {
-        name = "guidellm-python${pkgs.lib.replaceStrings [ "." ] [ "" ] python.pythonVersion}";
-        value = package.override { inherit python workspace; };
+        name = "${prefix}python${pkgs.lib.replaceStrings [ "." ] [ "" ] python.pythonVersion}";
+        value = mkVariant python;
       }) availableInterpreters
     );
 }

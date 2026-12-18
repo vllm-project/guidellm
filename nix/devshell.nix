@@ -1,4 +1,8 @@
-{ pkgs, perSystem }:
+{
+  pkgs,
+  perSystem,
+  python ? pkgs.python313,
+}:
 let
   nativeLibraries = pkgs.lib.makeLibraryPath perSystem.self.default.runtimeLibraries;
 in
@@ -6,14 +10,15 @@ pkgs.mkShell {
   inputsFrom = [ perSystem.self.default ];
 
   packages = [
+    python
     pkgs.uv
     pkgs.nodejs
   ];
 
   env = {
-    # Uncomment these lines to use the nix provided Python interpreter in UV.
-    # UV_PYTHON = pkgs.python313.interpreter;
-    # UV_PYTHON_DOWNLOADS = "never";
+    UV_PYTHON = python.interpreter;
+    UV_PYTHON_DOWNLOADS = "never";
+    PYO3_PYTHON = python.interpreter;
     # tox-uv otherwise prefers the UV wheel bundled with its Python package.
     TOX_UV_PATH = "${pkgs.uv}/bin/uv";
   };
