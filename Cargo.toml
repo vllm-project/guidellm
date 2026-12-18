@@ -12,4 +12,4 @@ license = "Apache-2.0"
 repository = "https://github.com/vllm-project/guidellm"
 
 [workspace.dependencies]
-pyo3 = { version = "0.29", features = ["extension-module"] }
+pyo3 = { version = "0.30.1", features = ["extension-module"] }
