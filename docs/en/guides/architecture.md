@@ -36,7 +36,7 @@ Benchmarks are configured through the CLI (`guidellm run`), one or more scenario
 
 The data pipeline lives in `guidellm/data` and converts dataset definitions into a stream of `GenerativeConversationGraph` objects containing `GenerationRequest` nodes. Single-turn data also produces conversation graphs, with one request node each.
 
-- **Deserializers** turn a source into a Hugging Face dataset. Supported kinds include `synthetic_text`, `synthetic_image`, `synthetic_video`, `huggingface`/`hf`, file kinds such as `json_file` and `parquet_file`, in-memory kinds, and trace formats such as `trace_synthetic` and `otel`.
+- **Deserializers** turn a source into a Hugging Face dataset. Supported kinds include `synthetic_text`, `synthetic_image`, `synthetic_video`, `synthetic_audio`, `huggingface`/`hf`, file kinds such as `json_file` and `parquet_file`, in-memory kinds, and trace formats such as `trace_synthetic` and `otel`.
 - **Preprocessors** map dataset columns (`generative_column_mapper`, `pooling_column_mapper`), encode media (`encode_media`), transpose turn columns (`turn_pivot`), and extract tool-call data from messages (`tool_calling_message_extractor`).
 - **The `generative` finalizer** builds request nodes and their conversation graph, including expansion of client-managed tool-call turns. `conversation_graph` is an internal helper module, not a selectable finalizer kind.
 - **Data loaders** (`pytorch`) stream rows and apply `samples` limits.
