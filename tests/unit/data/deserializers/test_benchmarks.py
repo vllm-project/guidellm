@@ -169,9 +169,7 @@ def test_samples_requests_streaming_download(monkeypatch, deserializer):
     ## WRITTEN BY AI ##
     """
     captured = _patch_load(monkeypatch, Dataset.from_dict({"problem": ["p1", "p2"]}))
-    deserializer(
-        BenchmarkDataArgs(kind="math500", samples=1), None, random_seed=0
-    )
+    deserializer(BenchmarkDataArgs(kind="math500", samples=1), None, random_seed=0)
     assert captured["streaming"] is True
 
 

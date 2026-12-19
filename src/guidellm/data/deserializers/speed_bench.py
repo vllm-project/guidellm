@@ -297,9 +297,7 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
                     f"{config!r}, got {type(dataset).__name__}."
                 )
             cls._reject_untrusted_sources(dataset)
-            dataset = cls._limit_manifest(
-                dataset, category=category, samples=samples
-            )
+            dataset = cls._limit_manifest(dataset, category=category, samples=samples)
             dataset = prepare._resolve_external_data(dataset, config)  # noqa: SLF001
             dataset = dataset.map(
                 lambda example: {
@@ -347,9 +345,7 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
         if samples <= 0:
             return dataset
         if category and "category" in (dataset.column_names or []):
-            dataset = dataset.filter(
-                lambda row: row.get("category") == category
-            )
+            dataset = dataset.filter(lambda row: row.get("category") == category)
         limit = min(samples, len(dataset))
         return dataset.select(range(limit))
 

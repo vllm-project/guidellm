@@ -572,9 +572,7 @@ def _manifest(categories):
 def _patch_resolution(monkeypatch, tmp_path, manifest):
     """Point the cache at tmp, stub the manifest load, and record resolver rows."""
     monkeypatch.setenv("GUIDELLM_DATASET_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(
-        speed_bench_module, "hf_load_dataset", lambda *a, **k: manifest
-    )
+    monkeypatch.setattr(speed_bench_module, "hf_load_dataset", lambda *a, **k: manifest)
     resolver = _RecordingResolver()
     monkeypatch.setattr(
         SpeedBenchDatasetDeserializer,
