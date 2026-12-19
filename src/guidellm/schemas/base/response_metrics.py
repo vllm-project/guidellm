@@ -31,6 +31,9 @@ class VLLMSpeculativeDecodingMetrics(StandardBaseDict):
     num_draft_tokens: _Counter | None = Field(
         default=None, description="Proposed draft tokens"
     )
+    num_verified_draft_tokens: _Counter | None = Field(
+        default=None, description="Draft tokens processed by the target model"
+    )
     acceptance_histogram: list[_Counter] | None = Field(
         default=None,
         description="Index j counts steps accepting exactly j draft tokens",
@@ -43,6 +46,9 @@ class VLLMSpeculativeDecodingMetrics(StandardBaseDict):
     )
     per_step_drafted: list[_Counter] | None = Field(
         default=None, description="Ordered proposed draft counts per verification step"
+    )
+    per_step_verified: list[_Counter] | None = Field(
+        default=None, description="Ordered verified draft counts per verification step"
     )
 
 

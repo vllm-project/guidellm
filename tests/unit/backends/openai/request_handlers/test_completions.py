@@ -21,17 +21,38 @@ from guidellm.backends.openai.request_handlers.completions import (
     TextCompletionsRequestHandler,
 )
 from guidellm.backends.openai.request_handlers.responses import ResponsesRequestHandler
+from guidellm.benchmark.metrics.speculative import speculative_metric_definitions
 from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
     GenerationResponse,
     GenerativeRequestStats,
+    MetricFilter,
     RequestInfo,
     RequestTimings,
     UsageMetrics,
     VLLMRequestMetrics,
     VLLMSpeculativeDecodingMetrics,
 )
+from guidellm.utils.metrics import metric_key
+
+
+def _compiled_metrics(stats):
+    """Compile final entries from the request stats captured by a backend."""
+    return {
+        definition.key: definition.compute()
+        for definition in speculative_metric_definitions([stats])
+    }
+
+
+def _pooled(entries, family, phase=None, position=None):
+    filters = []
+    if phase is not None:
+        filters.append(MetricFilter(key="generation_phase", value=phase))
+    if position is not None:
+        filters.append(MetricFilter(key="draft_position", value=str(position)))
+    value = entries[metric_key(f"speculative_decoding.pooled_{family}", filters)]
+    return value.value if value is not None else None
 
 
 class TestResponseMetricsPassthrough:
@@ -50,8 +71,8 @@ class TestResponseMetricsPassthrough:
     @pytest.mark.regression
     @pytest.mark.parametrize("streaming", [True, False])
     @pytest.mark.parametrize("level", ["summary", "detailed", "detailed_reasoning"])
-    def test_server_fixtures_metrics(self, streaming, level):
-        """Real server payloads preserve usage and response metrics through replay.
+    def test_server_fixtures_phase_metrics(self, streaming, level):
+        """Real server payloads preserve usage and all phase ratios through replay.
 
         ## WRITTEN BY AI ##
         """
@@ -87,10 +108,62 @@ class TestResponseMetricsPassthrough:
             ),
         )
         restored = GenerativeRequestStats.model_validate_json(stats.model_dump_json())
+        metrics = _compiled_metrics(restored)
+        assert metrics == _compiled_metrics(stats)
         assert (
             stats.response_metrics.model_dump(exclude_unset=True) == payload["metrics"]
         )
         assert restored.response_metrics == stats.response_metrics
+        if level != "detailed_reasoning":
+            assert _pooled(metrics, "acceptance_length") == pytest.approx(109 / 79)
+            assert _pooled(metrics, "acceptance_rate") == pytest.approx(100 * 30 / 237)
+            for position, tail in enumerate((24, 4, 2), start=1):
+                assert _pooled(
+                    metrics, "cumulative_acceptance", position=position
+                ) == pytest.approx(tail / 79)
+        if level == "summary":
+            assert all("generation_phase=" not in key for key in metrics)
+            return
+        if level == "detailed":
+            assert _pooled(metrics, "acceptance_length", phase="reasoning") is None
+            assert _pooled(metrics, "acceptance_rate", phase="reasoning") is None
+            assert _pooled(metrics, "acceptance_length", phase="content") == _pooled(
+                metrics, "acceptance_length"
+            )
+            assert _pooled(metrics, "acceptance_rate", phase="content") == _pooled(
+                metrics, "acceptance_rate"
+            )
+            for family in ("cumulative_acceptance", "conditional_acceptance"):
+                for position in (1, 2, 3):
+                    assert _pooled(
+                        metrics, family, phase="content", position=position
+                    ) == _pooled(metrics, family, position=position)
+        else:
+            # Reconstructed step 102 starts at offset 158 and crosses the boundary
+            # at 160; step 103 starts at 162 and belongs to content.
+            assert _pooled(
+                metrics, "acceptance_length", phase="reasoning"
+            ) == pytest.approx(161 / 102)
+            assert _pooled(
+                metrics, "acceptance_rate", phase="reasoning"
+            ) == pytest.approx(100 * 59 / 306)
+            assert _pooled(metrics, "acceptance_length", phase="content") == 2.5
+            assert _pooled(metrics, "acceptance_rate", phase="content") == 50
+            for phase, cumulative, conditional in (
+                (
+                    "reasoning",
+                    (38 / 102, 15 / 102, 6 / 102),
+                    (38 / 102, 15 / 38, 6 / 15),
+                ),
+                ("content", (11 / 14, 6 / 14, 4 / 14), (11 / 14, 6 / 11, 4 / 6)),
+            ):
+                for position in (1, 2, 3):
+                    assert _pooled(
+                        metrics, "cumulative_acceptance", phase, position
+                    ) == pytest.approx(cumulative[position - 1])
+                    assert _pooled(
+                        metrics, "conditional_acceptance", phase, position
+                    ) == pytest.approx(conditional[position - 1])
 
     @pytest.mark.regression
     @pytest.mark.parametrize("reasoning", [None, 0, 5])
@@ -122,8 +195,8 @@ class TestResponseMetricsPassthrough:
     @pytest.mark.parametrize(
         "handler_type", [TextCompletionsRequestHandler, ChatCompletionsRequestHandler]
     )
-    def test_server_metrics_survive_stats_compilation(self, streaming, handler_type):
-        """Final streamed and non-streamed vLLM metrics survive stats compilation.
+    def test_derived_metrics_survive_stats_compilation(self, streaming, handler_type):
+        """Final streamed and non-streamed vLLM counters feed shared calculations.
 
         ## WRITTEN BY AI ##
         """
@@ -137,6 +210,9 @@ class TestResponseMetricsPassthrough:
                 **self.SPEC["speculative_decoding"],
                 "acceptance_histogram": [1, 0, 3],
                 "per_step_accepted": [0, 2, 2, 2],
+                "per_step_drafted": [3, 3, 3, 3],
+                "num_verified_draft_tokens": 8,
+                "per_step_verified": [1, 2, 2, 3],
                 "server_extension": "preserved",
             },
         }
@@ -164,18 +240,45 @@ class TestResponseMetricsPassthrough:
             stats.response_metrics.speculative_decoding, VLLMSpeculativeDecodingMetrics
         )
         assert stats.response_metrics.model_dump(exclude_unset=True) == metrics
+        entries = _compiled_metrics(stats)
+        assert _pooled(entries, "acceptance_length") == 2.5
+        assert _pooled(entries, "acceptance_rate") == 50
+        assert _pooled(entries, "verified_acceptance_rate") == 75
+        assert _pooled(entries, "verification_length") == 2
+        assert entries["speculative_decoding.per_step_verification_length"].count == 4
+        for position in (1, 2):
+            assert _pooled(entries, "cumulative_acceptance", position=position) == 0.75
 
     @pytest.mark.regression
-    def test_metrics_validation_failure_warns(self, logot: Logot):
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"num_spec_steps": "invalid"},
+            {"num_verified_draft_tokens": -1},
+            {"num_verified_draft_tokens": True},
+            {"per_step_verified": [2, "invalid"]},
+        ],
+    )
+    @pytest.mark.parametrize("previous_metrics", [False, True])
+    def test_metrics_validation_failure_warns(
+        self, logot: Logot, invalid, previous_metrics
+    ):
         """Warn and skip invalid known fields when parsing the backend payload.
 
         ## WRITTEN BY AI ##
         """
         handler = TextCompletionsRequestHandler()
+        if previous_metrics:
+            handler.extract_choices_and_usage({"metrics": self.SPEC})
         choices, usage = handler.extract_choices_and_usage(
             {
                 "choices": [],
-                "metrics": {"speculative_decoding": {"num_spec_steps": "invalid"}},
+                "metrics": {
+                    "speculative_decoding": {
+                        **self.SPEC["speculative_decoding"],
+                        **invalid,
+                    }
+                },
             }
         )
         assert choices == []
