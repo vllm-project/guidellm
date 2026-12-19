@@ -101,9 +101,10 @@ def approx_t_ppf(p: float, df: float) -> float:
     slope detection in over-saturation detection. Used internally by SlopeChecker
     for calculating confidence intervals and margin of error.
 
-    The approximation is within 0.5% of the exact quantile for ten or more
-    degrees of freedom and degrades below that, reaching 49% low at one degree
-    of freedom. Use ``t_ppf`` where small-sample accuracy matters.
+    For cumulative probabilities from 0.9 to 0.995 the approximation is within
+    0.5% of the exact quantile for ten or more degrees of freedom and degrades
+    below that, reaching 44% low at one degree of freedom for p = 0.975. Use
+    ``t_ppf`` where small-sample accuracy matters.
 
     Reference:
         Milton Abramowitz and Irene A. Stegun (Eds.). (1965).
@@ -141,13 +142,15 @@ def approx_t_ppf(p: float, df: float) -> float:
         )
 
     # 2. Convert the z-score to a t-score
-    # Uses the Cornish-Fisher expansion (first few terms).
+    # Uses the Cornish-Fisher expansion (first few terms), Abramowitz & Stegun
+    # formula 26.7.5. Each term is an odd polynomial in z, so the result is
+    # symmetric about zero like the t distribution itself.
     z2 = z * z
     z3 = z2 * z
-    z4 = z3 * z
+    z5 = z3 * z2
 
     g1 = (z3 + z) / 4.0
-    g2 = (5.0 * z4 + 16.0 * z3 + 3.0 * z2) / 96.0
+    g2 = (5.0 * z5 + 16.0 * z3 + 3.0 * z) / 96.0
 
     # Adjust z using the degrees of freedom (dof)
     return z + g1 / dof + g2 / (dof * dof)
