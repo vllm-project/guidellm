@@ -8,7 +8,9 @@ import os
 import httpx2
 import httpx2_respx
 import pytest
+from datasets import Dataset
 
+from guidellm.data.deserializers import speed_bench as speed_bench_module
 from guidellm.data.deserializers.speed_bench import (
     HF_AUTH_CHECK_URL,
     TURNS_PLACEHOLDER,
@@ -439,3 +441,230 @@ def test_preflight_network_error_proceeds(respx_mock: httpx2_respx.Router):
         side_effect=httpx2.ConnectError("boom")
     )
     SpeedBenchDatasetDeserializer._preflight_hf_access("hf_ok")
+
+
+# -- download limiting (sample cap) ----------------------------------------
+
+
+@pytest.mark.sanity
+def test_cache_path_full_config_is_shared():
+    """An uncapped request caches under the bare config name (shared cache).
+
+    The per-category sweep relies on this shared cache so the sources are
+    resolved only once; a category alone must not change the path.
+
+    ## WRITTEN BY AI ##
+    """
+    full = SpeedBenchDatasetDeserializer.cache_path_for("qualitative")
+    with_cat = SpeedBenchDatasetDeserializer.cache_path_for(
+        "qualitative", category="math"
+    )
+    assert full.name == "qualitative.jsonl"
+    assert with_cat.name == "qualitative.jsonl"
+
+
+@pytest.mark.sanity
+def test_cache_path_capped_request_is_distinct():
+    """A capped request caches under a distinct, self-describing name.
+
+    This guarantees a truncated slice is never served as, or overwritten
+    onto, the complete config.
+
+    ## WRITTEN BY AI ##
+    """
+    capped = SpeedBenchDatasetDeserializer.cache_path_for("qualitative", samples=10)
+    capped_cat = SpeedBenchDatasetDeserializer.cache_path_for(
+        "qualitative", category="math", samples=10
+    )
+    full = SpeedBenchDatasetDeserializer.cache_path_for("qualitative")
+    assert capped.name == "qualitative__n10.jsonl"
+    assert capped_cat.name == "qualitative__cat-math__n10.jsonl"
+    assert len({capped, capped_cat, full}) == 3
+
+
+@pytest.mark.sanity
+def test_limit_manifest_unbounded_returns_dataset_unchanged():
+    """``samples <= 0`` resolves the whole manifest unchanged.
+
+    ## WRITTEN BY AI ##
+    """
+    dataset = Dataset.from_dict({"category": ["a", "b"], "turns": [["x"], ["y"]]})
+    result = SpeedBenchDatasetDeserializer._limit_manifest(
+        dataset, category=None, samples=-1
+    )
+    assert result is dataset
+
+
+@pytest.mark.sanity
+def test_limit_manifest_truncates_to_samples():
+    """A positive ``samples`` slices the manifest before resolution.
+
+    ## WRITTEN BY AI ##
+    """
+    dataset = Dataset.from_dict({"category": list("abcde"), "turns": [["x"]] * 5})
+    result = SpeedBenchDatasetDeserializer._limit_manifest(
+        dataset, category=None, samples=2
+    )
+    assert len(result) == 2
+    assert result["category"] == ["a", "b"]
+
+
+@pytest.mark.sanity
+def test_limit_manifest_filters_category_before_slicing():
+    """With a category set, the slice is drawn from that category's rows.
+
+    ## WRITTEN BY AI ##
+    """
+    dataset = Dataset.from_dict(
+        {
+            "category": ["math", "coding", "math", "coding", "math"],
+            "turns": [["t0"], ["t1"], ["t2"], ["t3"], ["t4"]],
+        }
+    )
+    result = SpeedBenchDatasetDeserializer._limit_manifest(
+        dataset, category="math", samples=2
+    )
+    assert result["category"] == ["math", "math"]
+    assert result["turns"] == [["t0"], ["t2"]]
+
+
+@pytest.mark.sanity
+def test_limit_manifest_caps_at_available_rows():
+    """Requesting more samples than exist returns every available row.
+
+    ## WRITTEN BY AI ##
+    """
+    dataset = Dataset.from_dict({"category": ["a", "b"], "turns": [["x"], ["y"]]})
+    result = SpeedBenchDatasetDeserializer._limit_manifest(
+        dataset, category=None, samples=100
+    )
+    assert len(result) == 2
+
+
+class _RecordingResolver:
+    """Fake vendored resolver that records how many rows it is asked to resolve.
+
+    The real resolver downloads each referenced source dataset in full, so the
+    number of rows it receives bounds how many sources are fetched. Recording it
+    proves the manifest is narrowed *before* the expensive per-source downloads.
+    """
+
+    def __init__(self):
+        self.rows_seen: int | None = None
+
+    def _resolve_external_data(self, dataset, speed_config):
+        _ = speed_config
+        self.rows_seen = len(dataset)
+        return dataset
+
+
+def _manifest(categories):
+    """Build a fake SPEED-Bench manifest with resolved (non-placeholder) turns."""
+    return Dataset.from_dict(
+        {
+            "turns": [[f"real turn {i}"] for i in range(len(categories))],
+            "source": ["https://huggingface.co/datasets/x"] * len(categories),
+            "category": list(categories),
+        }
+    )
+
+
+def _patch_resolution(monkeypatch, tmp_path, manifest):
+    """Point the cache at tmp, stub the manifest load, and record resolver rows."""
+    monkeypatch.setenv("GUIDELLM_DATASET_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        speed_bench_module, "hf_load_dataset", lambda *a, **k: manifest
+    )
+    resolver = _RecordingResolver()
+    monkeypatch.setattr(
+        SpeedBenchDatasetDeserializer,
+        "_import_resolver",
+        staticmethod(lambda: resolver),
+    )
+    return resolver
+
+
+@pytest.mark.sanity
+def test_resolve_limits_sources_to_samples(monkeypatch, tmp_path):
+    """Only the first ``samples`` manifest rows reach the resolver.
+
+    With 100 rows in the manifest and samples=10, the resolver -- which drives
+    the per-source downloads -- is handed exactly 10 rows, so only those rows'
+    sources are downloaded instead of every source the full config touches.
+
+    ## WRITTEN BY AI ##
+    """
+    manifest = _manifest(["math"] * 100)
+    resolver = _patch_resolution(monkeypatch, tmp_path, manifest)
+
+    cache_path = SpeedBenchDatasetDeserializer.resolve_config(
+        "qualitative", samples=10, hf_token=None
+    )
+
+    assert resolver.rows_seen == 10
+    assert cache_path.name == "qualitative__n10.jsonl"
+    assert cache_path.exists()
+    assert len(SpeedBenchDatasetDeserializer._read_rows(cache_path)) == 10
+
+
+@pytest.mark.sanity
+def test_resolve_limits_category_then_samples(monkeypatch, tmp_path):
+    """A category is applied before the slice, so the resolver sees that category.
+
+    ## WRITTEN BY AI ##
+    """
+    manifest = _manifest(["math", "coding"] * 50)  # 100 rows, 50 math / 50 coding
+    resolver = _patch_resolution(monkeypatch, tmp_path, manifest)
+
+    cache_path = SpeedBenchDatasetDeserializer.resolve_config(
+        "qualitative", category="math", samples=5, hf_token=None
+    )
+
+    assert resolver.rows_seen == 5
+    assert cache_path.name == "qualitative__cat-math__n5.jsonl"
+
+
+@pytest.mark.sanity
+def test_resolve_unbounded_resolves_whole_manifest(monkeypatch, tmp_path):
+    """Without a cap, the whole manifest is resolved and cached under the config.
+
+    ## WRITTEN BY AI ##
+    """
+    manifest = _manifest(["math"] * 100)
+    resolver = _patch_resolution(monkeypatch, tmp_path, manifest)
+
+    cache_path = SpeedBenchDatasetDeserializer.resolve_config(
+        "qualitative", samples=-1, hf_token=None
+    )
+
+    assert resolver.rows_seen == 100
+    assert cache_path.name == "qualitative.jsonl"
+
+
+@pytest.mark.sanity
+def test_multi_turn_samples_cap_counts_conversations_not_turns(deserializer, tmp_path):
+    """For multi-turn SPEED-Bench, ``samples`` caps conversations (rows), not turns.
+
+    Each sampled row is one multi-turn conversation whose turns each become a
+    separate request, so samples and turn count are distinct quantities.
+
+    ## WRITTEN BY AI ##
+    """
+    rows = [_msg_row(i, "math", [f"t{i}a", f"t{i}b", f"t{i}c"]) for i in range(10)]
+    path = _write_jsonl(tmp_path / "resolved.jsonl", rows)
+
+    result = deserializer(
+        SpeedBenchDataArgs(source=str(path), samples=3, multi_turn=True),
+        None,
+        random_seed=0,
+    )
+
+    # Three conversations kept...
+    assert len(result) == 3
+    # ...carrying nine turns in total, so samples (3) != turns (9).
+    graphs = [
+        ConversationGraphData.model_validate_json(row)
+        for row in result["conversation_turns"]
+    ]
+    total_turns = sum(len(graph.turns) for graph in graphs)
+    assert total_turns == 9

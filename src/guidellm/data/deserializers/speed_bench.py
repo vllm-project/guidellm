@@ -114,7 +114,9 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
             # multi-GB) resolve, so a typo fails in a second with the valid list
             # rather than after a long download.
             self._validate_category(config.config, config.category)
-            cache_path = self.cache_path_for(config.config)
+            cache_path = self.cache_path_for(
+                config.config, category=config.category, samples=config.samples
+            )
             if not cache_path.exists():
                 # Resolve the credential and confirm gated-source access BEFORE
                 # the expensive download, so a missing/invalid/unauthorized
@@ -131,6 +133,8 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
                     hf_split=config.hf_split,
                     revision=config.revision or SPEED_BENCH_REVISION,
                     hf_token=hf_token,
+                    category=config.category,
+                    samples=config.samples,
                 )
             rows = self._read_rows(cache_path)
             self._reject_unresolved(config.config, rows)
@@ -183,8 +187,25 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
     # -- resolution ---------------------------------------------------------
 
     @classmethod
-    def cache_path_for(cls, config: str) -> Path:
+    def cache_path_for(
+        cls, config: str, *, category: str | None = None, samples: int = -1
+    ) -> Path:
+        """Return the cache path for a (possibly capped) SPEED-Bench request.
+
+        The full-config resolution (every row, all categories) is cached under
+        the bare config name and shared across category views, so a per-category
+        sweep resolves the sources only once. A capped request (``samples`` > 0)
+        resolves only a slice of the manifest -- and, when a ``category`` is set,
+        only that category's rows -- so it is cached under a distinct,
+        self-describing name. This guarantees a truncated slice is never served
+        as, or overwritten onto, the complete config.
+        """
         cls._validate_config_name(config)
+        if samples > 0:
+            suffix = f"__n{samples}"
+            if category:
+                suffix = f"__cat-{category}{suffix}"
+            return _cache_root() / f"{config}{suffix}.jsonl"
         return _cache_root() / f"{config}.jsonl"
 
     @classmethod
@@ -196,6 +217,8 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
         hf_split: str = "test",
         revision: str = SPEED_BENCH_REVISION,
         hf_token: str | None = None,
+        category: str | None = None,
+        samples: int = -1,
     ) -> Path:
         """Resolve ``config``'s prompt text and cache it; return the cache path.
 
@@ -205,13 +228,18 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
             script's loaders (which read the ambient Hugging Face credential)
             can reach gated sources; the prior environment is restored on exit.
             The raw token is never logged or serialized.
+        :param category: When set together with a positive ``samples``, only
+            rows of this category are resolved.
+        :param samples: When greater than 0, resolve only the first ``samples``
+            matching manifest rows so that only the source datasets those rows
+            reference are downloaded. ``-1`` resolves the whole config.
         :raises DataNotSupportedError: If resolver dependencies are missing, a
             source host is untrusted, resolution fails, or rows remain
             unresolved after running the prepare script.
         """
         prepare = cls._import_resolver()
 
-        cache_path = cls.cache_path_for(config)
+        cache_path = cls.cache_path_for(config, category=category, samples=samples)
         _cache_root().mkdir(parents=True, exist_ok=True)
         tmp_path = cache_path.with_suffix(f".jsonl.{os.getpid()}.partial")
 
@@ -225,6 +253,8 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
                 hf_token=hf_token,
                 cache_path=cache_path,
                 tmp_path=tmp_path,
+                category=category,
+                samples=samples,
             )
 
     @classmethod
@@ -239,6 +269,8 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
         hf_token: str | None,
         cache_path: Path,
         tmp_path: Path,
+        category: str | None = None,
+        samples: int = -1,
     ) -> Path:
         try:
             dataset = hf_load_dataset(
@@ -254,6 +286,9 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
                     f"{config!r}, got {type(dataset).__name__}."
                 )
             cls._reject_untrusted_sources(dataset)
+            dataset = cls._limit_manifest(
+                dataset, category=category, samples=samples
+            )
             dataset = prepare._resolve_external_data(dataset, config)  # noqa: SLF001
             dataset = dataset.map(
                 lambda example: {
@@ -277,6 +312,35 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
             tmp_path.unlink(missing_ok=True)
 
         return cache_path
+
+    @staticmethod
+    def _limit_manifest(
+        dataset: Dataset, *, category: str | None, samples: int
+    ) -> Dataset:
+        """Narrow the manifest to the rows a capped request will actually use.
+
+        The vendored resolver downloads each referenced source dataset in full
+        the first time any row points at it, so the cost of resolution scales
+        with how many distinct sources the selected rows touch. When
+        ``samples`` > 0, only the first ``samples`` matching rows are needed, so
+        slicing the manifest here -- before resolution -- avoids fetching the
+        sources referenced only by the discarded rows. When a ``category`` is
+        set it is applied first so the slice is drawn from that category.
+        ``samples`` <= 0 resolves the whole manifest unchanged.
+
+        :param dataset: The loaded SPEED-Bench manifest.
+        :param category: Optional category to restrict the slice to.
+        :param samples: Row cap; ``-1`` (or any value <= 0) means no cap.
+        :return: The original dataset, or a filtered/truncated view of it.
+        """
+        if samples <= 0:
+            return dataset
+        if category and "category" in (dataset.column_names or []):
+            dataset = dataset.filter(
+                lambda row: row.get("category") == category
+            )
+        limit = min(samples, len(dataset))
+        return dataset.select(range(limit))
 
     # -- hugging face auth --------------------------------------------------
 

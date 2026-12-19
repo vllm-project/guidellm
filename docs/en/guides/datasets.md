@@ -226,7 +226,7 @@ Each benchmark has a canonical `kind` plus optional aliases. The source, subset,
 #### Configuration Options
 
 - `kind`: Benchmark to load (canonical name or alias from the table above). Default: `gsm8k`.
-- `samples`: Maximum number of rows to read. Default: `-1` (read the whole split).
+- `samples`: Maximum number of rows to read. Default: `-1` (read the whole split). When positive, the split is loaded in streaming mode so that only the rows actually used are downloaded, rather than fetching the entire split and discarding the remainder.
 - `split`: Override the preset split (defaults to the benchmark's standard evaluation split).
 - `subset`: Override the preset HuggingFace config/subset name.
 - `multi_turn`: Override whether a multi-turn benchmark emits all turns. Only affects benchmarks whose rows carry multiple turns (MT-Bench). Set `multi_turn=false` to use only the first user turn of each row.
@@ -300,7 +300,7 @@ Although `cais/hle` is currently the only gated source, the resolved token is ap
 - `config`: SPEED-Bench config to resolve. One of `qualitative`, `throughput_1k`, `throughput_2k`, `throughput_8k`, `throughput_16k`, `throughput_32k`, `throughput_100k`. Default: `qualitative`. (Aliases: `subset`, `hf_subset`.)
 - `category`: Load only rows whose `category` matches, enabling per-category runs. The `qualitative` config carries semantic-domain categories (`coding`, `humanities`, `math`, `multilingual`, `qa`, `rag`, `reasoning`, `roleplay`, `stem`, `summarization`, `writing`); every `throughput_*` config carries the three entropy tiers (`low_entropy`, `mixed`, `high_entropy`). Default: unset (all categories).
 - `source`: Optional path to a pre-resolved SPEED-Bench JSONL file (rows with a `messages` array). When set, resolution is skipped and the file is read directly. (Aliases: `src`, `from`, `path`, `file`.)
-- `samples`: Maximum number of matching rows to read. Default: `-1` (all matching rows).
+- `samples`: Maximum number of matching rows to read. Default: `-1` (all matching rows). When positive, resolution is limited to the first `samples` matching manifest rows (within `category` if set), so only the source datasets those rows reference are downloaded instead of every source the full config touches. The capped result is cached under a distinct, self-describing name so it never replaces or masquerades as the fully-resolved config.
 - `multi_turn`: When `true` (default), all turns in a row are emitted as a multi-turn conversation; when `false`, only the first user turn is used.
 - `hf_dataset_name`: HuggingFace dataset identifier for the SPEED-Bench manifest. Default: `nvidia/SPEED-Bench`.
 - `hf_split`: SPEED-Bench manifest split. Default: `test`.

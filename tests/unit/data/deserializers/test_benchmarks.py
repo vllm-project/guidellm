@@ -73,6 +73,119 @@ def test_samples_caps_rows(monkeypatch, deserializer):
     assert result["prompt"] == ["a", "b"]
 
 
+class _CountingStream:
+    """Minimal lazy stand-in for a streaming ``IterableDataset``.
+
+    Mimics what the deserializer uses -- ``column_names`` and iteration -- while
+    counting how many rows are actually pulled. Because a real streaming dataset
+    only downloads rows as they are iterated, the pulled count equals the number
+    of rows that would be downloaded; a count below the total proves the whole
+    split is not fetched.
+    """
+
+    def __init__(self, rows, counter):
+        self._rows = rows
+        self._counter = counter
+        self.column_names = list(rows[0].keys()) if rows else None
+
+    def __iter__(self):
+        for row in self._rows:
+            self._counter["pulled"] += 1
+            yield row
+
+
+def _patch_streaming_load(monkeypatch, rows):
+    counter = {"pulled": 0}
+
+    def fake_load_dataset(source, *, split, **kwargs):
+        # The deserializer must request streaming for a capped download to work.
+        assert kwargs.get("streaming") is True
+        return _CountingStream(rows, counter)
+
+    monkeypatch.setattr(benchmarks_module, "load_dataset", fake_load_dataset)
+    return counter
+
+
+@pytest.mark.sanity
+def test_streaming_downloads_only_requested_samples(monkeypatch, deserializer):
+    """Only ``samples`` rows are pulled from a lazy split, not the whole thing.
+
+    This is the core guarantee: with 1000 rows available and samples=5, the
+    deserializer pulls exactly 5 -- so a real streaming source downloads 5, not
+    1000.
+
+    ## WRITTEN BY AI ##
+    """
+    rows = [{"problem": f"p{i}"} for i in range(1000)]
+    counter = _patch_streaming_load(monkeypatch, rows)
+
+    result = deserializer(
+        BenchmarkDataArgs(kind="math500", samples=5), None, random_seed=0
+    )
+
+    assert len(result) == 5
+    assert counter["pulled"] == 5
+    assert counter["pulled"] < len(rows)
+
+
+@pytest.mark.sanity
+def test_multi_turn_downloads_samples_not_turns(monkeypatch, deserializer):
+    """For a multi-turn dataset, ``samples`` counts conversations, not turns.
+
+    Each downloaded row is one multi-turn conversation that expands into several
+    per-turn requests, so the number of rows downloaded (samples) is distinct
+    from the number of turns (requests) produced.
+
+    ## WRITTEN BY AI ##
+    """
+    # 100 four-turn conversations available; the user asks for 3.
+    rows = [{"prompt": [f"t{i}a", f"t{i}b", f"t{i}c", f"t{i}d"]} for i in range(100)]
+    counter = _patch_streaming_load(monkeypatch, rows)
+
+    result = deserializer(
+        BenchmarkDataArgs(kind="mt_bench", samples=3), None, random_seed=0
+    )
+
+    # Exactly 3 conversations (rows) are downloaded...
+    assert counter["pulled"] == 3
+    assert len(result) == 3
+    # ...but they carry 12 turns in total, so samples != turns.
+    graphs = [
+        ConversationGraphData.model_validate_json(row)
+        for row in result["conversation_turns"]
+    ]
+    total_turns = sum(len(graph.turns) for graph in graphs)
+    assert total_turns == 12
+    assert counter["pulled"] != total_turns
+
+
+@pytest.mark.sanity
+def test_samples_requests_streaming_download(monkeypatch, deserializer):
+    """A positive ``samples`` loads the split in streaming mode.
+
+    Streaming is what turns the build loop's early stop into a bounded
+    download instead of pulling the whole split and discarding the remainder.
+
+    ## WRITTEN BY AI ##
+    """
+    captured = _patch_load(monkeypatch, Dataset.from_dict({"problem": ["p1", "p2"]}))
+    deserializer(
+        BenchmarkDataArgs(kind="math500", samples=1), None, random_seed=0
+    )
+    assert captured["streaming"] is True
+
+
+@pytest.mark.sanity
+def test_unbounded_samples_does_not_stream(monkeypatch, deserializer):
+    """The default (``samples=-1``) keeps the original eager, full-split load.
+
+    ## WRITTEN BY AI ##
+    """
+    captured = _patch_load(monkeypatch, Dataset.from_dict({"problem": ["p1", "p2"]}))
+    deserializer(BenchmarkDataArgs(kind="math500"), None, random_seed=0)
+    assert "streaming" not in captured
+
+
 @pytest.mark.smoke
 def test_mt_bench_multi_turn_emits_conversation_graph(monkeypatch, deserializer):
     """MT-Bench rows become multi-turn conversation_turns graphs.

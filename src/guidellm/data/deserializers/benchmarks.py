@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from datasets import Dataset, load_dataset
+from datasets import Dataset, IterableDataset, load_dataset
 from datasets.exceptions import (
     DataFilesNotFoundError,
     DatasetNotFoundError,
@@ -75,10 +75,18 @@ class BenchmarkDatasetDeserializer(DatasetDeserializer):
         subset: str | None,
         split: str,
         config: BenchmarkDataArgs,
-    ) -> Dataset:
+    ) -> Dataset | IterableDataset:
         load_kwargs = dict(config.load_kwargs)
         if subset is not None:
             load_kwargs.setdefault("name", subset)
+        # When the user caps the run with ``samples=N`` (N > 0), stream the split
+        # so only the rows actually consumed are downloaded. The build loops stop
+        # iterating once ``samples`` rows are collected, so streaming turns that
+        # early stop into a bounded download instead of pulling the whole split
+        # and discarding the remainder. ``samples <= 0`` keeps the original
+        # eager, full-split load. The user may still override via ``load_kwargs``.
+        if config.samples > 0:
+            load_kwargs.setdefault("streaming", True)
         try:
             return load_dataset(preset.source, split=split, **load_kwargs)
         except (
@@ -94,32 +102,42 @@ class BenchmarkDatasetDeserializer(DatasetDeserializer):
             ) from err
 
     @staticmethod
-    def _within_samples(count: int, samples: int) -> bool:
-        return samples < 0 or count < samples
+    def _cap_reached(count: int, samples: int) -> bool:
+        """Whether enough rows have been collected to stop reading.
+
+        Breaking the instant the cap is reached -- rather than at the top of the
+        next iteration -- means a streaming source yields exactly ``samples``
+        rows and no speculative lookahead row, so only the rows actually used are
+        downloaded.
+        """
+        return samples > 0 and count >= samples
 
     def _build_single_turn(
         self,
-        dataset: Dataset,
+        dataset: Dataset | IterableDataset,
         preset: BenchmarkPreset,
         name: str,
         samples: int,
     ) -> Dataset:
         self._require_column(dataset, preset.text_column, preset.source)
         prompts: list[str] = []
-        for row in dataset:
-            if not self._within_samples(len(prompts), samples):
-                break
-            value = row.get(preset.text_column)
-            if value is None:
-                continue
-            text = str(value).strip()
-            if text:
+        # samples == 0 collects nothing; a negative samples reads the whole split.
+        if samples != 0:
+            for row in dataset:
+                value = row.get(preset.text_column)
+                if value is None:
+                    continue
+                text = str(value).strip()
+                if not text:
+                    continue
                 prompts.append(text)
+                if self._cap_reached(len(prompts), samples):
+                    break
         return build_single_turn_dataset(prompts, source_name=name)
 
     def _build_turns_list(
         self,
-        dataset: Dataset,
+        dataset: Dataset | IterableDataset,
         preset: BenchmarkPreset,
         name: str,
         samples: int,
@@ -130,25 +148,31 @@ class BenchmarkDatasetDeserializer(DatasetDeserializer):
 
         if not multi_turn:
             prompts: list[str] = []
-            for row in dataset:
-                if not self._within_samples(len(prompts), samples):
-                    break
-                turns = normalize_turns(row.get(preset.text_column) or [])
-                if turns:
+            if samples != 0:
+                for row in dataset:
+                    turns = normalize_turns(row.get(preset.text_column) or [])
+                    if not turns:
+                        continue
                     prompts.append(turns[0])
+                    if self._cap_reached(len(prompts), samples):
+                        break
             return build_single_turn_dataset(prompts, source_name=name)
 
         conversations: list[list[str]] = []
-        for row in dataset:
-            if not self._within_samples(len(conversations), samples):
-                break
-            turns = normalize_turns(row.get(preset.text_column) or [])
-            if turns:
+        if samples != 0:
+            for row in dataset:
+                turns = normalize_turns(row.get(preset.text_column) or [])
+                if not turns:
+                    continue
                 conversations.append(turns)
+                if self._cap_reached(len(conversations), samples):
+                    break
         return build_multi_turn_dataset(conversations, source_name=name)
 
     @staticmethod
-    def _require_column(dataset: Dataset, column: str, source: str) -> None:
+    def _require_column(
+        dataset: Dataset | IterableDataset, column: str, source: str
+    ) -> None:
         columns = dataset.column_names
         if columns is not None and column not in columns:
             raise DataNotSupportedError(
