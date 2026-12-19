@@ -5,10 +5,11 @@ tables appear when all expected tool call requests errored.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import ClassVar, Literal
 
 import pytest
 
+from guidellm.benchmark.metrics.metric_definitions import MetricDefinition
 from guidellm.benchmark.schemas.accumulator import GenerativeBenchmarkAccumulator
 from guidellm.benchmark.schemas.base import BenchmarkConfig
 from guidellm.benchmark.schemas.metrics import (
@@ -25,10 +26,12 @@ from guidellm.scheduler import (
     ThroughputStrategy,
 )
 from guidellm.schemas import (
+    FloatMetric,
     GenerativeRequestStats,
     RequestInfo,
     RequestTimings,
     UsageMetrics,
+    VLLMRequestMetrics,
 )
 from guidellm.schemas.benchmark import GoodputSLO
 
@@ -75,6 +78,222 @@ def test_audio_metrics_summary_preserves_measurements_and_zero_quality_values():
     assert summary.rtf.output.successful.mean == pytest.approx(0.5)
     assert summary.underrun_seconds.output.successful.mean == 0
     assert summary.continuity_ok_rate.output.successful.mean == 0
+
+
+def _speculative_stats(
+    request_id: str,
+    steps: int,
+    accepted: int,
+    drafted: int,
+    histogram: list[int] | None,
+) -> GenerativeRequestStats:
+    """Build a request carrying raw vLLM acceptance counters."""
+    stats = _make_scheduled_stats(request_id, 11, 11, 12)
+    stats.response_metrics = VLLMRequestMetrics.model_validate(
+        {
+            "speculative_decoding": {
+                "num_spec_steps": steps,
+                "num_accepted_draft_tokens": accepted,
+                "num_draft_tokens": drafted,
+                "acceptance_histogram": histogram,
+            }
+        }
+    )
+    return stats
+
+
+@pytest.mark.regression
+def test_speculative_window_and_result_round_trip():
+    """Use full overlapping counters and ignore outside and non-successful outliers.
+
+    ## WRITTEN BY AI ##
+    """
+    included = _speculative_stats("included", 2, 2, 4, [1, 0, 1])
+    included.response_metrics.speculative_decoding.num_verified_draft_tokens = 2
+    included.info.timings.request_start = 9
+    outside = _speculative_stats("outside", 100, 0, 100, [100, 0])
+    outside.response_metrics.speculative_decoding.num_verified_draft_tokens = 100
+    outside.info.timings.request_start = 30
+    outside.info.timings.request_end = 31
+    outside.info.timings.resolve_end = 31
+    accumulator = _make_accumulator([included, outside], 10, 20)
+    baseline = GenerativeMetrics.compile(accumulator)
+    outlier = _speculative_stats("outlier", 1, 10, 10, [0] * 10 + [1])
+    outlier.response_metrics.speculative_decoding.num_verified_draft_tokens = 10
+    accumulator.incomplete.requests_stats.append(outlier)
+    accumulator.errored.requests_stats.append(outlier)
+    metrics = GenerativeMetrics.compile(accumulator)
+    assert metrics.metric_entries == baseline.metric_entries
+    assert (
+        metrics.metric_entries[
+            "speculative_decoding.pooled_verified_acceptance_rate"
+        ].value
+        == 100
+    )
+    assert (
+        metrics.metric_entries["speculative_decoding.pooled_verification_length"].value
+        == 1
+    )
+    assert (
+        metrics.metric_entries["speculative_decoding.pooled_acceptance_rate"].value
+        == 50
+    )
+    step_length = metrics.metric_entries[
+        "speculative_decoding.per_step_acceptance_length"
+    ]
+    assert step_length.count == 2
+    assert step_length.mean == 2
+    restored = GenerativeMetrics.model_validate_json(metrics.model_dump_json())
+    assert restored.metric_entries == metrics.metric_entries
+    assert (
+        restored.metric_entries[
+            "speculative_decoding.pooled_cumulative_acceptance[draft_position=2]"
+        ].value
+        == 0.5
+    )
+    legacy = metrics.model_dump(exclude=set(metrics.metric_entries))
+    assert not GenerativeMetrics.model_validate(legacy).metric_entries
+    accumulator.completed.requests_stats = []
+    assert not GenerativeMetrics.compile(accumulator).metric_entries
+
+
+def _phase_stats(request_id, accepted, drafted, reasoning, output):
+    """Build request counters with a reconstructed reasoning prefix."""
+    width = max(drafted, default=0)
+    stats = _speculative_stats(
+        request_id,
+        len(accepted),
+        sum(accepted),
+        sum(drafted),
+        [accepted.count(j) for j in range(width + 1)],
+    )
+    stats.output_metrics = UsageMetrics(text_tokens=output, reasoning_tokens=reasoning)
+    raw = stats.response_metrics.speculative_decoding
+    raw.per_step_accepted = accepted
+    raw.per_step_drafted = drafted
+    raw.num_spec_tokens = width
+    return stats
+
+
+@pytest.mark.regression
+def test_phase_window_and_result_round_trip():
+    """Persist phase entries selected by the existing overlap window.
+
+    ## WRITTEN BY AI ##
+    """
+    included = _phase_stats("included", [2, 0], [2, 2], 4, 5)
+    included.info.timings.request_start = 9
+    outside = _phase_stats("outside", [0], [100], 3, 3)
+    outside.info.timings.request_start = 30
+    outside.info.timings.request_end = outside.info.timings.resolve_end = 31
+    metrics = GenerativeMetrics.compile(_make_accumulator([included, outside], 10, 20))
+    entries = metrics.metric_entries
+    step_rate = entries["speculative_decoding.per_step_acceptance_rate"]
+    assert step_rate.count == 2
+    assert step_rate.mean == 50
+    assert (
+        entries[
+            "speculative_decoding.pooled_acceptance_rate[generation_phase=reasoning]"
+        ].value
+        == 100
+    )
+    assert (
+        entries[
+            "speculative_decoding.pooled_acceptance_rate[generation_phase=content]"
+        ].value
+        == 0
+    )
+    restored = GenerativeMetrics.model_validate_json(metrics.model_dump_json())
+    assert restored.metric_entries == entries
+
+
+@pytest.mark.regression
+def test_dynamic_callbacks_preserve_legacy_metrics_and_run_once(mocker):
+    """Dispatch independent factories without storing callbacks or per-run state.
+
+    ## WRITTEN BY AI ##
+    """
+    request = _phase_stats("phase", [2, 0], [2, 2], 4, 5)
+    accumulator = _make_accumulator([request], 10, 20)
+    accumulator.config.confidence = None
+    original = GenerativeMetrics.compile(accumulator)
+    compute = mocker.Mock(
+        return_value=FloatMetric(
+            name="example.count", units="requests", filters=[], value=1
+        )
+    )
+    undefined = mocker.Mock(return_value=None)
+
+    def counts(requests):
+        assert requests == [request]
+        yield MetricDefinition("example.count", compute)
+
+    def missing(requests):
+        yield MetricDefinition("example.missing", undefined)
+
+    class ExtendedMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (
+            *GenerativeMetrics._metric_factories,
+            counts,
+            missing,
+        )
+
+    extended = ExtendedMetrics.compile(accumulator)
+    compute.assert_called_once_with()
+    undefined.assert_called_once_with()
+    assert (
+        extended.model_dump(exclude={"example.count", "example.missing"})
+        == original.model_dump()
+    )
+    loaded = ExtendedMetrics.model_validate_json(extended.model_dump_json())
+    assert loaded.metric_entries == extended.metric_entries
+    compute.assert_called_once_with()
+    undefined.assert_called_once_with()
+    with pytest.raises(TypeError):
+        extended.metric_entries["example.count"] = None
+    assert not GenerativeMetrics.compile(_make_accumulator([], 10, 20)).metric_entries
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("key", ["request_totals", "example.null"])
+def test_dynamic_definition_collisions_include_nulls(mocker, key):
+    """Reject legacy-field and duplicate-null keys before processing the collision.
+
+    ## WRITTEN BY AI ##
+    """
+    colliding = mocker.Mock(return_value=None)
+
+    def definitions(requests):
+        if key == "example.null":
+            yield MetricDefinition(key, lambda: None)
+        yield MetricDefinition(key, colliding)
+
+    class CollidingMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (definitions,)
+
+    with pytest.raises(ValueError, match="Duplicate or reserved"):
+        CollidingMetrics.compile(_make_accumulator([], 10, 20))
+    colliding.assert_not_called()
+
+
+@pytest.mark.regression
+def test_dynamic_callback_failures_propagate():
+    """Calculation errors cannot silently erase a metric from a report.
+
+    ## WRITTEN BY AI ##
+    """
+
+    def compute():
+        raise RuntimeError("producer failed")
+
+    def definitions(requests):
+        yield MetricDefinition("example.failure", compute)
+
+    class FailingMetrics(GenerativeMetrics):
+        _metric_factories: ClassVar[tuple] = (definitions,)
+
+    with pytest.raises(RuntimeError, match="producer failed"):
+        FailingMetrics.compile(_make_accumulator([], 10, 20))
 
 
 def _make_errored_tool_call_stats(request_id: str) -> GenerativeRequestStats:
