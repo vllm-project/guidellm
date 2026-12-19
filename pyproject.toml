@@ -13,6 +13,13 @@ guidellm = ["py.typed"]
 "guidellm.benchmark.outputs.html_report" = ["*.html", "*.css", "*.js"]
 
 [tool.uv]
+# Rebuild the native extension when its sources or Cargo metadata change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "rust/**/*" },
+]
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
