@@ -54,7 +54,12 @@
         shells
         // blueprint.lib.mkPythonVariants {
           inherit (blueprint.packages.${system}.guidellm) pkgs workspace;
-          mkVariant = python: shells.default.override { inherit python; };
+          mkVariant =
+            python:
+            shells.default.override {
+              inherit python;
+              isVariant = true;
+            };
         }
       ) blueprint.devShells;
     };
