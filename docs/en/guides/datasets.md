@@ -275,7 +275,7 @@ guidellm run \
 
 #### Hugging Face Authentication
 
-Resolving SPEED-Bench requires downloading its source datasets, one of which (`cais/hle`) is **gated** on Hugging Face. You must both authenticate with a valid token **and** accept the dataset's terms at <https://huggingface.co/datasets/cais/hle> (approval is automatic and granted per user). Before the (multi-GB) download begins, GuideLLM runs a lightweight preflight access check against the gated source so a missing, invalid, or unauthorized token fails in seconds rather than mid-resolution. The token is never logged, serialized, or written into benchmark reports.
+Resolving SPEED-Bench requires downloading its source datasets, one of which (`cais/hle`) is **gated** on Hugging Face. You must both authenticate with a valid token **and** accept the dataset's terms at <https://huggingface.co/datasets/cais/hle> (approval is automatic and granted per user). Before the (multi-GB) download begins, GuideLLM runs a lightweight preflight access check against the gated source so a missing, invalid, or unauthorized token fails in seconds rather than mid-resolution. This check runs for every resolution, including a small `samples=N` slice whose rows happen to be self-contained and would not download `cais/hle` — a deliberate choice so access behavior stays predictable regardless of which rows are sampled (it mirrors AIPerf's always-require-token stance). The token is never logged, serialized, or written into benchmark reports.
 
 Provide the token using the same pattern as backend credentials — on the command line, from a file, or from the environment:
 

@@ -126,6 +126,17 @@ class SpeedBenchDatasetDeserializer(DatasetDeserializer):
                     hf_token = config.resolve_hf_token() or self._cached_hf_token()
                 except ValueError as err:
                     raise DataNotSupportedError(str(err)) from err
+                # Deliberate: the gated-source (cais/hle) access check runs
+                # UNCONDITIONALLY, even for a small samples=N slice whose rows
+                # happen to be self-contained and would trigger no HLE download.
+                # Rationale: (1) it matches AIPerf's always-require-token stance;
+                # (2) it keeps behavior stable regardless of where the sampled
+                # rows fall or how SPEED-Bench reorders rows across revisions;
+                # (3) the check is a single lightweight request, so the cost of
+                # being unconditional is negligible. Making it conditional on the
+                # sliced manifest actually referencing cais/hle is a possible
+                # future refinement (it would let fully self-contained slices run
+                # with no token) but is intentionally not done here.
                 self._preflight_hf_access(hf_token)
                 cache_path = self.resolve_config(
                     config.config,
