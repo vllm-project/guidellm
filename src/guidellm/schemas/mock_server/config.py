@@ -9,7 +9,9 @@ flexibility with automatic validation through Pydantic settings.
 
 from __future__ import annotations
 
-from pydantic import Field
+from typing import Literal
+
+from pydantic import Field, NonNegativeInt
 from pydantic_settings import BaseSettings
 
 __all__ = ["MockServerConfig"]
@@ -77,6 +79,24 @@ class MockServerConfig(BaseSettings):
     output_tokens_std: float = Field(
         default=0.0,
         description="Standard deviation for output token count variation",
+    )
+    enable_per_request_metrics: bool = Field(
+        default=False,
+        description="Include per-request timing metrics in completion responses",
+    )
+    per_request_spec_decode_metrics: Literal["none", "summary", "detailed"] = Field(
+        default="none",
+        description="Level of speculative decoding metrics to report per request",
+    )
+    num_speculative_tokens: int = Field(
+        default=3,
+        ge=1,
+        description="Number of draft tokens proposed per speculative decoding step",
+    )
+    spec_acceptance: list[NonNegativeInt] = Field(
+        default=[0, 1, 3, 2],
+        min_length=1,
+        description="Repeating pattern of accepted draft token counts per step",
     )
     image_tokens: int = Field(
         default=576,

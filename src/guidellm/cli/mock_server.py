@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import click
 
 import guidellm.entrypoints as entry
@@ -9,6 +11,18 @@ from guidellm.schemas.mock_server import MockServerConfig
 from guidellm.utils.console import Console
 
 __all__ = ["mock_server"]
+
+
+def _parse_spec_acceptance(
+    _ctx: click.Context, _param: click.Parameter, value: str
+) -> list[int]:
+    try:
+        pattern = [int(item) for item in value.split(",")]
+    except ValueError as exc:
+        raise click.BadParameter("expected comma-separated integers") from exc
+    if any(count < 0 for count in pattern):
+        raise click.BadParameter("accepted token counts must be non-negative")
+    return pattern
 
 
 @click.command(
@@ -94,6 +108,32 @@ __all__ = ["mock_server"]
     help="Output tokens standard deviation (normal distribution).",
 )
 @click.option(
+    "--enable-per-request-metrics",
+    is_flag=True,
+    help="Include per-request timing metrics in completion responses.",
+)
+@click.option(
+    "--per-request-spec-decode-metrics",
+    type=click.Choice(["none", "summary", "detailed"]),
+    default="none",
+    help="Level of speculative decoding metrics to report per request.",
+)
+@click.option(
+    "--num-speculative-tokens",
+    type=click.IntRange(min=1),
+    default=3,
+    help="Draft tokens per step with --per-request-spec-decode-metrics.",
+)
+@click.option(
+    "--spec-acceptance",
+    default="0,1,3,2",
+    callback=_parse_spec_acceptance,
+    help=(
+        "Repeating comma-separated counts of accepted draft tokens per step "
+        "with --per-request-spec-decode-metrics."
+    ),
+)
+@click.option(
     "--image-tokens",
     default=576,
     type=int,
@@ -152,6 +192,10 @@ def mock_server(
     itl_ms_std: float,
     output_tokens: int,
     output_tokens_std: float,
+    enable_per_request_metrics: bool,
+    per_request_spec_decode_metrics: Literal["none", "summary", "detailed"],
+    num_speculative_tokens: int,
+    spec_acceptance: list[int],
     image_tokens: int,
     video_tokens: int,
     audio_tokens_per_second: float,
@@ -173,6 +217,10 @@ def mock_server(
         itl_ms_std=itl_ms_std,
         output_tokens=output_tokens,
         output_tokens_std=output_tokens_std,
+        enable_per_request_metrics=enable_per_request_metrics,
+        per_request_spec_decode_metrics=per_request_spec_decode_metrics,
+        num_speculative_tokens=num_speculative_tokens,
+        spec_acceptance=spec_acceptance,
         image_tokens=image_tokens,
         video_tokens=video_tokens,
         audio_tokens_per_second=audio_tokens_per_second,
