@@ -69,6 +69,19 @@ def _require_mean_if_distribution_knobs(
         )
 
 
+def _require_min_le_max(
+    min_value: int | float | None,
+    max_value: int | float | None,
+    field_name: str,
+) -> None:
+    """Reject a distribution range whose min exceeds its max."""
+    if min_value is not None and max_value is not None and min_value > max_value:
+        raise ValueError(
+            f"{field_name}_min must be <= {field_name}_max, "
+            f"got {field_name}_min={min_value} and {field_name}_max={max_value}"
+        )
+
+
 class BranchSpec(StandardBaseModel):
     """
     Specifies a sub-agent branch spawned from the main conversation.
@@ -175,6 +188,16 @@ class BranchSpec(StandardBaseModel):
         _require_mean_if_distribution_knobs(
             self.first_output_tokens,
             self.first_output_tokens_stdev,
+            self.first_output_tokens_min,
+            self.first_output_tokens_max,
+            "first_output_tokens",
+        )
+        _require_min_le_max(
+            self.first_prompt_tokens_min,
+            self.first_prompt_tokens_max,
+            "first_prompt_tokens",
+        )
+        _require_min_le_max(
             self.first_output_tokens_min,
             self.first_output_tokens_max,
             "first_output_tokens",
@@ -519,6 +542,33 @@ class SyntheticTextDataArgs(DataArgs):
             self.first_output_tokens_min,
             self.first_output_tokens_max,
             "first_output_tokens",
+        )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_min_max_pairs(self) -> SyntheticTextDataArgs:
+        """Reject min/max pairs where min exceeds max for every range."""
+        _require_min_le_max(
+            self.prompt_tokens_min, self.prompt_tokens_max, "prompt_tokens"
+        )
+        _require_min_le_max(
+            self.output_tokens_min, self.output_tokens_max, "output_tokens"
+        )
+        _require_min_le_max(
+            self.first_prompt_tokens_min,
+            self.first_prompt_tokens_max,
+            "first_prompt_tokens",
+        )
+        _require_min_le_max(
+            self.first_output_tokens_min,
+            self.first_output_tokens_max,
+            "first_output_tokens",
+        )
+        _require_min_le_max(self.delay_min, self.delay_max, "delay")
+        _require_min_le_max(
+            self.tool_response_tokens_min,
+            self.tool_response_tokens_max,
+            "tool_response_tokens",
         )
         return self
 
