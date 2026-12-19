@@ -108,3 +108,9 @@ __all__ = [
     "VLLMSpeculativeDecodingMetrics",
     "standard_model_config",
 ]
+
+# Import plugin modules that mirror this package, e.g. `<plugin>.schemas`.
+# Kept last so plugins can import anything this package defines.
+from guidellm.utils.plugins import load_plugin_submodules
+
+load_plugin_submodules(__name__)
