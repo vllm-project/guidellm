@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import math
 import time
 import uuid
 
@@ -115,6 +114,19 @@ class CompletionsHandler:
         else:
             return await self._handle_non_stream(req_data)
 
+    def _completion_token_count(self, req: CompletionsRequest) -> int:
+        """Generate exactly the requested length when stop sequences are disabled.
+
+        Without a token limit, use the configured output length in either mode.
+        """
+        if req.max_tokens and not req.stop:
+            return req.max_tokens
+
+        count = int(
+            sample_number(self.config.output_tokens, self.config.output_tokens_std)
+        )
+        return min(count, req.max_tokens) if req.max_tokens else count
+
     async def _handle_non_stream(self, req: CompletionsRequest) -> HTTPResponse:
         """
         Generate a non-streaming completion response.
@@ -136,15 +148,7 @@ class CompletionsHandler:
 
         # Token counts
         prompt_tokens = len(self.tokenizer.encode(req.prompt))
-        max_tokens = req.max_tokens or math.inf
-        completion_tokens_count = int(
-            min(
-                sample_number(self.config.output_tokens, self.config.output_tokens_std),
-                max_tokens,
-            )
-            if req.stop
-            else max_tokens
-        )
+        completion_tokens_count = self._completion_token_count(req)
 
         # ITL delay
         itl_delay = 0.0
@@ -198,17 +202,7 @@ class CompletionsHandler:
             prompt_tokens = len(
                 self.tokenizer.encode(req.prompt)  # type: ignore[arg-type]
             )
-            max_tokens = req.max_tokens or math.inf
-            completion_tokens_count = int(
-                min(
-                    sample_number(
-                        self.config.output_tokens, self.config.output_tokens_std
-                    ),
-                    max_tokens,
-                )
-                if req.stop
-                else max_tokens
-            )
+            completion_tokens_count = self._completion_token_count(req)
 
             # Send tokens
             tokens = create_fake_tokens_str(completion_tokens_count, self.tokenizer)
