@@ -1,5 +1,6 @@
 from guidellm.data.schemas import InvalidRowError
 
+from .benchmarks import BenchmarkDatasetDeserializer
 from .deserializer import (
     DataNotSupportedError,
     DatasetDeserializer,
@@ -21,6 +22,7 @@ from .memory import (
     InMemoryDictListDatasetDeserializer,
     InMemoryItemListDatasetDeserializer,
 )
+from .speed_bench import SpeedBenchDatasetDeserializer
 from .synthetic import (
     SyntheticTextDataset,
     SyntheticTextDatasetDeserializer,
@@ -55,6 +57,7 @@ from .trace_weka import WEKATraceFormat
 
 __all__ = [
     "ArrowFileDatasetDeserializer",
+    "BenchmarkDatasetDeserializer",
     "CSVFileDatasetDeserializer",
     "DBFileDatasetDeserializer",
     "DataNotSupportedError",
@@ -71,6 +74,7 @@ __all__ = [
     "MooncakeTraceFormat",
     "OTELTraceFormat",
     "ParquetFileDatasetDeserializer",
+    "SpeedBenchDatasetDeserializer",
     "SyntheticAudioDataset",
     "SyntheticAudioDatasetDeserializer",
     "SyntheticImageDataset",
