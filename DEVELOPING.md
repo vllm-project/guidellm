@@ -11,6 +11,7 @@ Before you begin, ensure you have the following installed:
 - Python 3.11 or higher
 - [`uv`](https://docs.astral.sh/uv/getting-started/installation/) (recommended), pip, or another python package manager
 - Git
+- [FFmpeg](https://ffmpeg.org/), required for the audio tests. The `audio` extra uses [TorchCodec](https://github.com/meta-pytorch/torchcodec#installing-torchcodec), which loads the system's FFmpeg shared libraries. Without them the audio tests fail, most with `Could not load libtorchcodec`.
 
 ### Cloning the Repository
 
