@@ -1900,3 +1900,57 @@ class TestOpenAIHTTPBackendArgsApiKeyFile:
             )
         finally:
             await backend.process_shutdown()
+
+
+class TestOpenAIHTTPBackendCredentialMasking:
+    """Credentials in the target URL and query params stay out of reports."""
+
+    TARGET = "http://user:url-secret@test"
+    PARAMS = {"api_key": "param-secret", "api-version": "2024-10-21"}
+
+    def _args(self) -> OpenAIHTTPBackendArgs:
+        return OpenAIHTTPBackendArgs(
+            target=self.TARGET,
+            extras=GenerationRequestArguments(params=dict(self.PARAMS)),
+        )
+
+    @pytest.mark.regression
+    def test_json_dump_masks_target_and_params(self):
+        """JSON dumps and backend info mask the URL password and param values."""
+        args = self._args()
+
+        dumped = args.model_dump(mode="json")
+        assert dumped["target"] == "http://user:**********@test"
+        assert dumped["extras"]["params"] == {
+            "api_key": "**********",
+            "api-version": "2024-10-21",
+        }
+        for text in (json.dumps(dumped), json.dumps(OpenAIHTTPBackend(args).info)):
+            assert "url-secret" not in text
+            assert "param-secret" not in text
+            assert "2024-10-21" in text
+
+        assert args.target == self.TARGET
+        assert args.model_dump()["target"] == self.TARGET
+        assert args.extras is not None
+        assert args.extras.params == self.PARAMS
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0)
+    async def test_requests_send_real_params(self, respx_mock: httpx2_respx.Router):
+        """The sent request carries the real query values, not the mask."""
+        route = respx_mock.route(host="test", path="/health", method="GET").respond(
+            headers={}
+        )
+
+        backend = OpenAIHTTPBackend(self._args())
+        await backend.process_startup()
+        try:
+            await backend.validate()
+        finally:
+            await backend.process_shutdown()
+
+        request = route.calls.last.request
+        assert request.url.params["api_key"] == "param-secret"
+        assert request.url.params["api-version"] == "2024-10-21"

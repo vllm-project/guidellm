@@ -21,7 +21,8 @@ from guidellm.schemas import (
 
 @pytest.mark.regression
 @pytest.mark.parametrize("level", ["summary", "detailed"])
-def test_captured_metrics_round_trip(level):
+@pytest.mark.parametrize("verified", [False, True])
+def test_captured_metrics_round_trip(level, verified):
     """Preserve captured timing fields, nested counters, and detailed extras on replay.
 
     ## WRITTEN BY AI ##
@@ -34,6 +35,10 @@ def test_captured_metrics_round_trip(level):
         / f"vllm_spec_{level}.json"
     )
     raw = json.loads(path.read_text())["metrics"]
+    if verified:
+        raw["speculative_decoding"]["num_verified_draft_tokens"] = 158
+        if level == "detailed":
+            raw["speculative_decoding"]["per_step_verified"] = [2] * 79
     raw["future_timing"] = {"value": 12}
     raw["speculative_decoding"]["future_acceptance"] = [1, 2]
     metrics = VLLMRequestMetrics.model_validate(raw)
@@ -104,6 +109,7 @@ def test_timing_only_and_legacy_dictionary_inputs():
     )
     assert isinstance(stats.response_metrics, VLLMRequestMetrics)
     assert stats.response_metrics.model_dump(exclude_unset=True) == raw
+    assert stats.response_metrics.speculative_decoding is None
 
 
 @pytest.mark.regression
@@ -113,6 +119,7 @@ def test_timing_only_and_legacy_dictionary_inputs():
         "num_spec_steps",
         "num_accepted_draft_tokens",
         "num_draft_tokens",
+        "num_verified_draft_tokens",
         "num_spec_tokens",
     ],
 )
@@ -129,7 +136,13 @@ def test_invalid_counters_rejected_by_schema(field, bad):
 @pytest.mark.regression
 @pytest.mark.parametrize("bad", [[2, -1, 1], [True, 1], "bad"])
 @pytest.mark.parametrize(
-    "field", ["acceptance_histogram", "per_step_accepted", "per_step_drafted"]
+    "field",
+    [
+        "acceptance_histogram",
+        "per_step_accepted",
+        "per_step_drafted",
+        "per_step_verified",
+    ],
 )
 def test_invalid_histogram_rejected_by_schema(bad, field):
     """Validate histogram and detailed array counter types before calculations.

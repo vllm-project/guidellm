@@ -12,10 +12,14 @@ performance metrics for request processing and queueing behavior.
 from __future__ import annotations
 
 import math
-from typing import Literal, TypeAlias
+from collections.abc import Mapping, Sequence
+from types import MappingProxyType
+from typing import ClassVar, Literal, TypeAlias
 
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 
+from guidellm.benchmark.metrics.metric_definitions import MetricDefinitionFactory
+from guidellm.benchmark.metrics.speculative import speculative_metric_definitions
 from guidellm.benchmark.schemas.accumulator import (
     GenerativeBenchmarkAccumulator,
 )
@@ -29,7 +33,12 @@ from guidellm.schemas import (
     StatusBreakdown,
     StatusDistributionSummary,
 )
+from guidellm.schemas.base.metrics import Metric
 from guidellm.schemas.benchmark import GoodputSLO
+from guidellm.utils.metrics import (
+    validate_metric_identity,
+    validate_metric_key,
+)
 
 __all__ = [
     "GenerativeAudioMetricsSummary",
@@ -858,6 +867,30 @@ class GenerativeToolCallMetricsSummary(StandardBaseDict):
         )
 
 
+def _dispatch_delay_distributions(
+    successful: list[GenerativeRequestStats],
+    incomplete: list[GenerativeRequestStats],
+    errored: list[GenerativeRequestStats],
+    *,
+    uncertainty: SampleUncertainty | None = None,
+) -> tuple[
+    StatusDistributionSummary, StatusDistributionSummary, StatusDistributionSummary
+]:
+    """Summarize dispatch delay and its two components over the same requests."""
+    groups = successful, incomplete, errored
+    return (
+        StatusDistributionSummary.from_values_function(
+            lambda req: req.request_dispatch_delay, *groups, uncertainty=uncertainty
+        ),
+        StatusDistributionSummary.from_values_function(
+            lambda req: req.turn_predecessor_delay, *groups
+        ),
+        StatusDistributionSummary.from_values_function(
+            lambda req: req.turn_scheduling_delay, *groups
+        ),
+    )
+
+
 class GenerativeTurnMetrics(StandardBaseDict):
     """
     Request timing and size distributions for one turn position.
@@ -881,6 +914,16 @@ class GenerativeTurnMetrics(StandardBaseDict):
     )
     request_latency: StatusDistributionSummary = Field(
         description="Distribution of request latencies at this turn position"
+    )
+    request_dispatch_delay: StatusDistributionSummary | None = Field(
+        default=None,
+        description="Seconds from scheduled arrival to dispatch at this turn",
+    )
+    turn_predecessor_delay: StatusDistributionSummary | None = Field(
+        default=None, description="Seconds this turn waited for a late predecessor"
+    )
+    turn_scheduling_delay: StatusDistributionSummary | None = Field(
+        default=None, description="Seconds of dispatch delay after this turn was ready"
     )
     prompt_token_count: StatusDistributionSummary = Field(
         description="Distribution of prompt token counts at this turn position"
@@ -922,11 +965,13 @@ class GenerativeTurnMetrics(StandardBaseDict):
             list[GenerativeRequestStats],
             list[GenerativeRequestStats],
         ],
+        *,
+        defines_arrival_schedule: bool = False,
     ) -> list[GenerativeTurnMetrics] | None:
         """
         Compile per-turn distributions, or None for a single-turn workload.
 
-        Each argument is a (successful, incomplete, errored) triple already
+        Each request group is a (successful, incomplete, errored) triple already
         filtered to the measurement window the same way as the corresponding
         aggregate metric, so a turn's distributions partition the aggregate
         ones exactly.
@@ -937,6 +982,8 @@ class GenerativeTurnMetrics(StandardBaseDict):
             the measurement window, used for time to first token
         :param after_first_token_requests: Requests whose decoding started
             within the measurement window, used for inter-token latency
+        :param defines_arrival_schedule: Whether the strategy gives each request
+            an arrival target against which to measure dispatch delay
         :return: One entry per observed turn index in ascending order, or None
             when every request is at turn 0, where a per-turn breakdown would
             only repeat the aggregate metrics
@@ -981,6 +1028,11 @@ class GenerativeTurnMetrics(StandardBaseDict):
         turns: list[GenerativeTurnMetrics] = []
         for turn_index in turn_indices:
             successful, incomplete, errored = at_turn(requests, turn_index)
+            dispatch_delay = predecessor_delay = scheduling_delay = None
+            if defines_arrival_schedule:
+                dispatch_delay, predecessor_delay, scheduling_delay = (
+                    _dispatch_delay_distributions(successful, incomplete, errored)
+                )
             ttft_successful, ttft_incomplete, ttft_errored = at_turn(
                 first_token_requests, turn_index
             )
@@ -1002,6 +1054,9 @@ class GenerativeTurnMetrics(StandardBaseDict):
                         incomplete=incomplete,
                         errored=errored,
                     ),
+                    request_dispatch_delay=dispatch_delay,
+                    turn_predecessor_delay=predecessor_delay,
+                    turn_scheduling_delay=scheduling_delay,
                     prompt_token_count=StatusDistributionSummary.from_values_function(
                         function=lambda req: req.prompt_tokens or 0.0,
                         successful=successful,
@@ -1104,6 +1159,45 @@ class GenerativeMetrics(StandardBaseDict):
     throughput, latency, concurrency, and resource utilization metrics across
     successful, incomplete, and errored requests.
     """
+
+    __pydantic_extra__: dict[str, Metric | None] = Field(init=False)
+    _metric_factories: ClassVar[tuple[MetricDefinitionFactory, ...]] = (
+        speculative_metric_definitions,
+    )
+
+    @property
+    def metric_entries(self) -> Mapping[str, Metric | None]:
+        """
+        :return: Read-only view of dynamic entries, separate from legacy fields
+        """
+        return MappingProxyType(self.__pydantic_extra__)
+
+    @model_validator(mode="after")
+    def validate_metric_entries(self) -> GenerativeMetrics:
+        """
+        :return: This model with canonical dynamic identities validated
+        :raises ValueError: If an entry's key is invalid or differs from its payload
+        """
+        for key, value in self.__pydantic_extra__.items():
+            validate_metric_identity(key, value)
+        return self
+
+    @classmethod
+    def _compile_dynamic_metrics(
+        cls, successful: Sequence[GenerativeRequestStats]
+    ) -> dict[str, Metric | None]:
+        entries: dict[str, Metric | None] = {}
+        for factory in cls._metric_factories:
+            for definition in factory(successful):
+                validate_metric_key(definition.key)
+                if definition.key in cls.model_fields or definition.key in entries:
+                    raise ValueError(
+                        f"Duplicate or reserved metric key: {definition.key!r}"
+                    )
+                value = definition.compute()
+                validate_metric_identity(definition.key, value)
+                entries[definition.key] = value
+        return entries
 
     # Request stats
     request_totals: StatusBreakdown[int, int, int, int] = Field(
@@ -1547,13 +1641,12 @@ class GenerativeMetrics(StandardBaseDict):
         predecessor_delay: StatusDistributionSummary | None = None
         scheduling_delay: StatusDistributionSummary | None = None
         root_dispatch_delay: DistributionSummary | None = None
-        if accumulator.config.strategy.defines_arrival_schedule:
-            dispatch_delay = StatusDistributionSummary.from_values_function(
-                function=lambda req: req.request_dispatch_delay,
-                successful=successful,
-                incomplete=incomplete,
-                errored=errored,
-                uncertainty=uncertainty,
+        defines_arrival_schedule = accumulator.config.strategy.defines_arrival_schedule
+        if defines_arrival_schedule:
+            dispatch_delay, predecessor_delay, scheduling_delay = (
+                _dispatch_delay_distributions(
+                    successful, incomplete, errored, uncertainty=uncertainty
+                )
             )
             scheduled_latency = StatusDistributionSummary.from_values_function(
                 function=lambda req: req.request_scheduled_latency,
@@ -1561,18 +1654,6 @@ class GenerativeMetrics(StandardBaseDict):
                 incomplete=incomplete,
                 errored=errored,
                 uncertainty=uncertainty,
-            )
-            predecessor_delay = StatusDistributionSummary.from_values_function(
-                function=lambda req: req.turn_predecessor_delay,
-                successful=successful,
-                incomplete=incomplete,
-                errored=errored,
-            )
-            scheduling_delay = StatusDistributionSummary.from_values_function(
-                function=lambda req: req.turn_scheduling_delay,
-                successful=successful,
-                incomplete=incomplete,
-                errored=errored,
             )
             root_dispatch_delay = root_dispatch_delay_distribution(
                 [*successful, *incomplete, *errored],
@@ -1625,7 +1706,8 @@ class GenerativeMetrics(StandardBaseDict):
             measurement_time_s=end_time - start_time,
         )
 
-        return GenerativeMetrics(
+        return cls(
+            **cls._compile_dynamic_metrics(successful),
             slo_attainment=slo_attainment,
             slo_determined_requests=slo_determined,
             request_goodput=request_goodput,
@@ -1851,5 +1933,6 @@ class GenerativeMetrics(StandardBaseDict):
                 requests=(successful, incomplete, errored),
                 first_token_requests=first_token_requests,
                 after_first_token_requests=after_first_token_requests,
+                defines_arrival_schedule=defines_arrival_schedule,
             ),
         )

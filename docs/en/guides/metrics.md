@@ -37,6 +37,50 @@ These metrics provide a breakdown of the overall request statuses, helping users
 - **Availability**: A request has a hit rate only when the server reported a cached token count for it and its prompt token count is above zero. A cached token count of zero is a hit rate of zero and counts toward the statistics. A benchmark with no such completed request shows `--` in the console. vLLM's chat completions and completions endpoints report the cached token count only when the server is started with `--enable-prompt-tokens-details`. Before vLLM 0.24.0 they left out a count of zero, so the statistics then cover only the requests with a cache hit.
 - **Use Case**: Shows how much prefill the server skipped. Multi-turn and shared-prefix workloads reuse a prefix by design, so a high rate is expected there. On other workloads a high rate means the server had a large share of the prompt tokens in its cache from earlier requests, for example from an earlier run with the same `--seed`, so the latencies include that saving.
 
+## Speculative Decoding Metrics
+
+When vLLM reports `metrics.speculative_decoding` in request responses, GuideLLM derives speculative decoding metrics for successful requests. Enable vLLM's `--per-request-spec-decode-metrics summary` (or `detailed`) setting. For streaming responses, usage reporting must also be enabled with `stream_options.include_usage: true` (default in GuideLLM) or the server's `--enable-force-include-usage` option.
+
+For request `i`, let `S_i` be `num_spec_steps`, `A_i` be `num_accepted_draft_tokens`, `D_i` be `num_draft_tokens`, and `V_i` be the optional `num_verified_draft_tokens`. Verified tokens are the drafts processed by the target model. The accepted, proposed, and verified counts exclude bonus tokens. The dense `acceptance_histogram[j]` counts verification steps accepting exactly `j` draft tokens. Define `T_i(k)` as its tail sum from index `k` onward, with `T_i(0) = S_i`.
+
+| Measurement                                | Pooled calculation            | Units                                                                    |
+| ------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------ |
+| `acceptance_length`                        | `1 + sum(A_i) / sum(S_i)`     | Tokens per verification step, including the target-generated bonus token |
+| `acceptance_rate`                          | `100 * sum(A_i) / sum(D_i)`   | Percent of drafted tokens that were accepted                             |
+| `verified_acceptance_rate`                 | `100 * sum(A_i) / sum(V_i)`   | Percent of verified draft tokens that were accepted                      |
+| `verification_length`                      | `sum(V_i) / sum(S_i)`         | Verified draft tokens per step, excluding bonus tokens                   |
+| `cumulative_acceptance[draft_position=k]`  | `sum(T_i(k)) / sum(S_i)`      | Fraction accepting at least `k` draft tokens                             |
+| `conditional_acceptance[draft_position=k]` | `sum(T_i(k)) / sum(T_i(k-1))` | Fraction accepting position `k`, given acceptance of preceding positions |
+
+Each measurement above has two entries:
+
+- **Pooled**: Ratios computed by summing matched counters first, for example `speculative_decoding.pooled_acceptance_length`.
+- **Per-request**: Distribution summaries, for example `speculative_decoding.acceptance_length`. Each eligible request contributes one ratio with equal weight.
+
+Structured results also include **per-step** distributions: `speculative_decoding.per_step_acceptance_length` measures `1 + accepted` (`tokens/step`) using acceptance histograms or detailed counters; `speculative_decoding.per_step_acceptance_rate` measures `100 * accepted / drafted` (`%`) using detailed counters. When `per_step_verified` is supplied, `speculative_decoding.per_step_verification_length` measures verified draft tokens per step and `speculative_decoding.per_step_verified_acceptance_rate` measures `100 * accepted / verified`. Each eligible step has equal weight, and `count` is the number of steps.
+
+For example, successful requests with `(S_i, A_i, D_i)` values `(2, 2, 4)` and `(8, 0, 16)` have pooled acceptance length **1.2** and pooled acceptance rate **10%**. Their equally weighted per-request means are **1.5** and **25%**, respectively.
+
+The console displays two tables after request-token statistics when speculative decoding summaries are available:
+
+- **Speculative Decoding Summary (Completed Requests)**: One row per available phase within each benchmark strategy, with pooled, per-request mean, median, and p95 values for acceptance length (tokens per verification step) and draft acceptance rate (percent).
+- **Speculative Acceptance by Draft Position (Completed Requests)**: One row per draft position within each benchmark, using overall data only, with the same statistics for cumulative and conditional acceptance.
+
+### Reasoning and Content Acceptance
+
+With vLLM's `--per-request-spec-decode-metrics detailed`, structured results also contain optional variants with `generation_phase=reasoning` or `generation_phase=content` filters. Each has the same acceptance measurements, units, pooled results, and per-request and per-step distributions as the overall metrics. Overall per-step distributions do not require phase usage information.
+
+**Note: Phase attribution is a reconstructed approximation, using the phase at the start of each verification step.** GuideLLM treats the reported reasoning count as a contiguous prefix of the generated output. It assumes one initial non-speculative prefill token, so the first recorded step starts at zero-based output offset **1**. Each recorded step advances the offset by `per_step_accepted[j] + 1`, including the target-generated token. A step belongs to reasoning if its starting offset is less than `reasoning_tokens`; otherwise it belongs to content. The whole step contributes to its starting phase, even if it crosses the boundary. Content means non-reasoning output, including tool output when present.
+
+For each phase, GuideLLM sums assigned steps, accepted drafts, proposed drafts, and verified drafts, and builds an acceptance histogram. The formulas above then apply to those phase-specific counters. Draft positions retain their original one-based positions within a step. Across attributable requests, reasoning and content counters partition the detailed counters; their ratios are not additive.
+
+For example, the supplied reasoning trace has 160 reasoning tokens out of 194 completion tokens. Under this convention, the step starting at offset 158 belongs to reasoning and the next step, at offset 162, belongs to content:
+
+| Phase     | Steps | Accepted drafts | Proposed drafts | Acceptance length | Acceptance rate  |
+| --------- | ----- | --------------- | --------------- | ----------------- | ---------------- |
+| Reasoning | 102   | 59              | 306             | `1 + 59 / 102`    | `100 * 59 / 306` |
+| Content   | 14    | 21              | 42              | `1 + 21 / 14`     | `50%`            |
+
 ## Performance Metrics
 
 ### Request Rate (Requests Per Second)
@@ -112,6 +156,12 @@ These metrics provide a breakdown of the overall request statuses, helping users
 
 - **Definition**: `turn_scheduling_delay` is Dispatch Delay minus Turn Predecessor Delay. It is the wait after the request was both due and no longer blocked by a predecessor, including time to deserialize the trace, time spent queued, and worker turnaround. Think time (`requeue_delay`) that runs past the target is included here. Trace replay ignores the dataset's trace-derived `requeue_delay` and keeps its own timestamp/idle-gap scheduling. Under the users profile this metric is null: the strategy targets the benchmark start like `throughput` (see [Applicability of Dispatch Delay and Scheduled Latency](#applicability-of-dispatch-delay-and-scheduled-latency)), so think time shows up as the gap between a response and the next turn's dispatch rather than as scheduling delay.
 - **Use Case**: Can indicate when GuideLLM could not keep up or the machine was undersized for the benchmark.
+
+### Dispatch Delay by Turn
+
+In JSON and YAML reports for multi-turn workloads, each entry in `metrics.turns` shows `request_dispatch_delay`, `turn_predecessor_delay`, and `turn_scheduling_delay` in seconds for its zero-based `turn_index`. The distributions use the same measurement window and request statuses as the run-wide metrics. Requests missing a target or dispatch time contribute no sample. All three fields are `null` for strategies without an arrival schedule.
+
+For example, if a turn was due at 12 s, its predecessor finished at 15 s, and it started at 17 s, the dispatch delay is 5 s. The predecessor accounts for 3 s and scheduling for 2 s. Use the dispatch delay distribution directly for percentiles, since the slowest predecessor and the longest scheduling delay can occur on different requests.
 
 ### Scheduled Latency
 
