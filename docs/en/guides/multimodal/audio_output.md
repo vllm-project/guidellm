@@ -18,23 +18,23 @@ Examples below describe supported request shapes; they are not results from a li
 
 ### GuideLLM backends
 
-| GuideLLM backend and server | Audio guidance |
-| --- | --- |
-| `openai_http` targeting vLLM-Omni | Speech and supported single-choice Chat audio responses described here. |
-| `openai_http` targeting standard vLLM | Existing ASR, translation, and Chat input depend on the selected model. Do not infer generated audio support from input support. |
-| `openai_http` targeting another compatible server | The request fields, response shape, stream protocol, and usage fields must match GuideLLM's handlers. |
-| `vllm_python_async`, `vllm_python_batch` | The HTTP Speech and Chat audio output handlers are not added to these backends. |
-| `openai_websocket` | Existing realtime transcription uses a separate protocol; it is not Omni full-duplex audio generation. |
+| GuideLLM backend and server                       | Audio guidance                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `openai_http` targeting vLLM-Omni                 | Speech and supported single-choice Chat audio responses described here.                                                          |
+| `openai_http` targeting standard vLLM             | Existing ASR, translation, and Chat input depend on the selected model. Do not infer generated audio support from input support. |
+| `openai_http` targeting another compatible server | The request fields, response shape, stream protocol, and usage fields must match GuideLLM's handlers.                            |
+| `vllm_python_async`, `vllm_python_batch`          | The HTTP Speech and Chat audio output handlers are not added to these backends.                                                  |
+| `openai_websocket`                                | Existing realtime transcription uses a separate protocol; it is not Omni full-duplex audio generation.                           |
 
 ### Model examples
 
-| Model | Endpoint and use | Compatibility evidence |
-| --- | --- | --- |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | Speech with preset voices | Official Speech API and TTS serving examples. |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | Speech conditioned on reference audio | Official voice-cloning task. Check required reference fields. |
-| `mistralai/Voxtral-4B-TTS-2603` | Dedicated speech generation | Listed by the official Speech API. |
-| `k2-fsa/OmniVoice` | Speech with model-specific conditioning | Listed by the official Speech API; use its model-specific voice/reference instructions. |
-| `Qwen/Qwen3-Omni-30B-A3B-Instruct` | Chat text, audio, or both | Official guide documents both fields in one choice and streaming output. |
+| Model                                  | Endpoint and use                        | Compatibility evidence                                                                  |
+| -------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | Speech with preset voices               | Official Speech API and TTS serving examples.                                           |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-Base`        | Speech conditioned on reference audio   | Official voice-cloning task. Check required reference fields.                           |
+| `mistralai/Voxtral-4B-TTS-2603`        | Dedicated speech generation             | Listed by the official Speech API.                                                      |
+| `k2-fsa/OmniVoice`                     | Speech with model-specific conditioning | Listed by the official Speech API; use its model-specific voice/reference instructions. |
+| `Qwen/Qwen3-Omni-30B-A3B-Instruct`     | Chat text, audio, or both               | Official guide documents both fields in one choice and streaming output.                |
 
 These are documented server contracts that align with the client paths, not an exhaustive list of models tested with GuideLLM. Additional speech families and their restrictions are maintained in the [Speech API](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/speech_api/) and [TTS serving guide](https://docs.vllm.ai/projects/vllm-omni/en/latest/user_guide/examples/online_serving/text_to_speech/).
 
@@ -45,7 +45,7 @@ The handler accepts a single completion choice with index zero. The [Qwen2.5-Omn
 Start Qwen3-TTS in the vLLM-Omni environment. Run the command from a checkout where the deployment config exists:
 
 ```bash
-uv run vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice \
+vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice \
   --deploy-config vllm_omni/deploy/qwen3_tts.yaml \
   --omni --port 8091 --trust-remote-code \
   --stage-overrides '{"0":{"enforce_eager":true},"1":{"enforce_eager":true}}'
@@ -56,7 +56,7 @@ This launch follows the [official Speech quick start](https://docs.vllm.ai/proje
 In the GuideLLM environment, benchmark a natural-language utterance:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice","request_format":"/v1/audio/speech","stream":false,"extras":{"body":{"response_format":"wav","voice":"vivian","language":"English","max_new_tokens":512}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Welcome to this demonstration of generated speech."]}}' \
@@ -78,7 +78,7 @@ The explicit GPT-2 tokenizer provides client text processing without requiring a
 Using the same server, select Speech events explicitly:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice","request_format":"/v1/audio/speech","stream":true,"extras":{"body":{"response_format":"pcm","stream_format":"sse","voice":"vivian","language":"English","max_new_tokens":512}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Welcome to this demonstration of generated speech."]}}' \
@@ -96,7 +96,7 @@ GuideLLM reads base64 audio from `speech.audio.delta` events and usage/duration 
 Use `stream_format=audio` for raw bytes:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice","request_format":"/v1/audio/speech","stream":true,"extras":{"body":{"response_format":"pcm","stream_format":"audio","voice":"vivian","language":"English","max_new_tokens":512}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Welcome to this demonstration of generated speech."]}}' \
@@ -111,11 +111,11 @@ The handler collects received bytes and PCM/WAV frame timing. It does not extrac
 
 For Omni HTTP streaming, use PCM or WAV and omit `speed` or set it to `1.0`; individual models can narrow these options. [Official response format contract](https://docs.vllm.ai/projects/vllm-omni/en/latest/serving/speech_api/#response-format)
 
-| Desired mode | Backend `stream` | `extras.body.stream_format` |
-| --- | --- | --- |
-| Complete clip | `false` | Omit |
-| Speech SSE | `true` | `sse` |
-| Raw bytes | `true` | `audio` |
+| Desired mode  | Backend `stream` | `extras.body.stream_format` |
+| ------------- | ---------------- | --------------------------- |
+| Complete clip | `false`          | Omit                        |
+| Speech SSE    | `true`           | `sse`                       |
+| Raw bytes     | `true`           | `audio`                     |
 
 An explicit `stream_format` enables streaming even when `stream` is false. With no format, `stream=true` selects SSE. Use consistent settings to make benchmark configurations reproducible.
 
@@ -124,13 +124,13 @@ An explicit `stream_format` enables streaming even when `stream` is false. With 
 Start the model in the vLLM-Omni environment:
 
 ```bash
-uv run vllm serve Qwen/Qwen3-Omni-30B-A3B-Instruct --omni --port 8091
+vllm serve Qwen/Qwen3-Omni-30B-A3B-Instruct --omni --port 8091
 ```
 
 See the [Qwen3-Omni serving guide](https://docs.vllm.ai/projects/vllm-omni/en/latest/user_guide/examples/online_serving/qwen3_omni/) for deployment and hardware requirements. Then request combined output:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-Omni-30B-A3B-Instruct","request_format":"/v1/chat/completions","stream":true,"extras":{"body":{"modalities":["text","audio"],"max_tokens":128}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Briefly explain why the sky looks blue."]}}' \
@@ -141,7 +141,7 @@ uv run guidellm run \
   --output kind=html,path=chat_audio.html
 ```
 
-Use `modalities=["audio"]` for audio output or `["text"]` for text output when supported by the deployment. Set `stream=false` for a complete response. Audio and text can coexist in one choice. Audio-only payloads do not become text token events. A transcript returned with audio can supply text content, but audio packet count is not text token count.
+Use `modalities=["audio"]` for audio output or `["text"]` for text output when supported by the deployment. Set `stream=false` for a complete response. Audio and text can coexist in one choice. Audio-only payloads do not become text token events. For a complete response, `message.audio.transcript` is stored with the audio in `output_media`; it does not populate `response.text`. If `message.content` is absent, text-specific metrics remain **unset**. Audio packet count is separate from a text token count.
 
 To include input audio, repeat `--data` with a recording source and map its audio column alongside the prompt. The [combined mock example](audio_mock_server.md#audio-input-and-output-in-one-chat-run) demonstrates the complete CLI shape. Replace its synthetic waveform with real speech for representative conversational workloads.
 
@@ -150,15 +150,15 @@ To include input audio, repeat `--data` with a recording source and map its audi
 Use a model and deployment that support reference conditioning, such as the Qwen3-TTS Base variant described by the [official TTS examples](https://docs.vllm.ai/projects/vllm-omni/en/latest/user_guide/examples/online_serving/text_to_speech/). Start the model in the Omni environment, replacing the CustomVoice server on port 8091:
 
 ```bash
-uv run vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-Base \
+vllm serve Qwen/Qwen3-TTS-12Hz-1.7B-Base \
   --omni --port 8091
 ```
 
 In the GuideLLM environment, this example reads a real recording from LibriSpeech and its matching transcript:
 
 ```bash
-uv run guidellm run \
-  --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-TTS-12Hz-1.7B-Base","request_format":"/v1/audio/speech","stream":false,"extras":{"body":{"response_format":"wav","max_new_tokens":512}}}' \
+guidellm run \
+  --backend '{"kind":"openai_http","target":"http://localhost:8091","model":"Qwen/Qwen3-TTS-12Hz-1.7B-Base","request_format":"/v1/audio/speech","stream":false,"extras":{"body":{"task_type":"Base","response_format":"wav","max_new_tokens":512}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["This sentence should use the reference voice."]}}' \
   --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
@@ -169,11 +169,11 @@ uv run guidellm run \
   --output kind=csv,path=voice_clone.csv
 ```
 
-| GuideLLM column | Speech field | Meaning |
-| --- | --- | --- |
-| `text_column` (with any `prefix_column`) | `input` | Text to synthesize. |
-| `audio_column` | `ref_audio` | Reference recording, encoded as a base64 audio data URL. |
-| `ref_text_column` | `ref_text` | Transcript of the reference recording. |
+| GuideLLM column                          | Speech field | Meaning                                                  |
+| ---------------------------------------- | ------------ | -------------------------------------------------------- |
+| `text_column` (with any `prefix_column`) | `input`      | Text to synthesize.                                      |
+| `audio_column`                           | `ref_audio`  | Reference recording, encoded as a base64 audio data URL. |
+| `ref_text_column`                        | `ref_text`   | Transcript of the reference recording.                   |
 
 `ref_text` and `reference_text` are recognized transcript aliases, but explicit mappings avoid confusing a transcript with synthesis text. Reference requirements, supported languages, number of recordings, and voice controls belong to the selected model. The Speech handler does not support multiturn history.
 
@@ -203,6 +203,6 @@ Speech SSE must contain `speech.audio.done`; `speech.audio.error` fails the requ
 
 ### Unsupported response shapes
 
-Use a single Chat choice with index zero. Supported audio shapes include `message.audio`, audio content parts, and supported audio-bearing deltas. A matching endpoint name alone does not guarantee a matching response shape. Unsupported/malformed audio or undecodable payloads can fail the request.
+Use a single Chat choice with index zero. Complete responses carry generated audio in `message.audio`; supported streams carry it in `delta.audio` or in an audio-marked delta’s base64 `content`. Audio in content-list parts is not parsed. A matching endpoint name alone does not guarantee a matching response shape. Unsupported/malformed audio or undecodable payloads can fail the request.
 
 The new output handling covers HTTP Speech and Chat. It does not implement Omni's dedicated Speech batch endpoint, incremental text-input Speech WebSocket, full-duplex realtime protocol, or generated audio parsing for `/v1/responses`.

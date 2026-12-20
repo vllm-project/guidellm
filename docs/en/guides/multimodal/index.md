@@ -12,11 +12,11 @@ To run multimodal benchmarks, you must install GuideLLM with the appropriate ext
 
 ```bash
 # For all multimodal features
-pip install guidellm[vision,audio]
+pip install 'guidellm[vision,audio]'
 
 # For specific modalities
-pip install guidellm[vision]  # Images and Video
-pip install guidellm[audio]   # Audio
+pip install 'guidellm[vision]'  # Images and Video
+pip install 'guidellm[audio]'   # Audio
 ```
 
 Ensure you have a running inference server and model compatible with the OpenAI API that supports the specific modality you intend to test. Refer to the individual guides below for instructions on benchmarking each modality.

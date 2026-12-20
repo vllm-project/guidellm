@@ -13,7 +13,7 @@ Synthetic audio lets you control clip duration, sample rate, waveform content, a
 Install GuideLLM with the `audio` extra:
 
 ```bash
-uv pip install 'guidellm[audio]'
+pip install 'guidellm[audio]'
 ```
 
 You also need a server and model that support the selected endpoint. To try these examples with simulated responses, follow the [Audio Mock Server setup](audio_mock_server.md#setup). TorchCodec encoding depends on a compatible PyTorch and FFmpeg installation; see the [TorchCodec installation instructions](https://github.com/pytorch/torchcodec#installing-torchcodec).
@@ -27,7 +27,7 @@ Use `--data kind=synthetic_audio` to generate an audio clip for each dataset row
 Send two-second WAV clips to a compatible transcription endpoint:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/audio/transcriptions,stream=false \
   --data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=sine,format=wav \
   --profile kind=synchronous \
@@ -37,7 +37,7 @@ uv run guidellm run \
 Combine audio with synthetic text for a Chat request. This example maps the synthetic text source's conversation payload and the audio source to the same request:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/chat/completions \
   --data kind=synthetic_text,prompt_tokens=32,output_tokens=64 \
   --data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=noise,format=wav \
@@ -50,17 +50,17 @@ The selected model must support audio input for its Chat endpoint. The benchmark
 
 ### Configuration options
 
-| Parameter | Default | Description |
-| --- | --- | --- |
-| `duration_seconds` | `1.0` | Positive duration of each clip in seconds. The sample count is rounded to the configured sample rate. |
-| `sample_rate` | `16000` | Positive sample rate in Hz. |
-| `content` | `sine` | `sine`, `noise`, or `silence`. Sine frequency and noise are generated per row. |
-| `format` | `wav` | Encoded format: `wav`, `mp3`, `flac`, `ogg`, or `aac`. Codec availability depends on the installed audio stack. |
+| Parameter          | Default | Description                                                                                                     |
+| ------------------ | ------- | --------------------------------------------------------------------------------------------------------------- |
+| `duration_seconds` | `1.0`   | Positive duration of each clip in seconds. The sample count is rounded to the configured sample rate.           |
+| `sample_rate`      | `16000` | Positive sample rate in Hz.                                                                                     |
+| `content`          | `sine`  | `sine`, `noise`, or `silence`. Sine frequency and noise are generated per row.                                  |
+| `format`           | `wav`   | Encoded format: `wav`, `mp3`, `flac`, `ogg`, or `aac`. Codec availability depends on the installed audio stack. |
 
 ## Notes
 
 - Synthetic audio is an unbounded source. Use a request or duration constraint to stop a benchmark. `--data-loader kind=pytorch,samples=100` creates a fixed pool of generated rows for reuse across dataset iterations.
-- The benchmark's `--seed` and the row index determine waveform generation. Keep them and the audio settings consistent when reproducing a workload.
+- To reproduce per-source sine or noise waveforms, keep `--seed`, the order of all `--data` sources, the generated row index, and the audio settings in a fixed order. GuideLLM assigns each source a seed in source order (audio alone receives a different seed than audio after synthetic_text, so sine and noise waveforms differ).
 - Synthetic audio is already encoded. The `encode_media` preprocessor passes it through unchanged, so set the output `format` and `sample_rate` on `synthetic_audio` itself.
 - Input audio metrics and available token counts depend on the endpoint and server response. See [Input Audio Metrics](audio_metrics.md#input-audio-metrics).
 - For reference audio in speech generation, map `audio_column` to a reference recording and `ref_text_column` to its transcript when required by the model. See [Voice Cloning](audio_output.md#voice-cloning).

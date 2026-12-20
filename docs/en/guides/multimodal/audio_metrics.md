@@ -10,12 +10,12 @@ Audio input and output measurements answer different questions. Input metrics de
 
 ### Definitions and sources
 
-| Request field in `input_metrics` | Unit | Source and interpretation |
-| --- | --- | --- |
-| `audio_bytes` | Bytes | Encoded audio payload prepared by the data pipeline. Excludes base64 expansion and HTTP/multipart overhead. |
-| `audio_samples` | Frames | Waveform frame count at the encoded sample rate. One frame contains one sample per channel. |
-| `audio_seconds` | Seconds | Prepared recording duration; supported server usage can supply a response-side value when metrics are merged. |
-| `audio_tokens` | Tokens | Server usage identifying audio tokens, or a count derivable from reported usage. Not inferred from bytes or duration. |
+| Request field in `input_metrics` | Unit    | Source and interpretation                                                                                                                                           |
+| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audio_bytes`                    | Bytes   | Encoded audio payload size recorded during preparation or supplied with a pre-encoded `audio_file` item. **Excludes base64 expansion and HTTP/multipart overhead.** |
+| `audio_samples`                  | Frames  | Waveform frame count at the encoded sample rate. One frame contains one sample per channel.                                                                         |
+| `audio_seconds`                  | Seconds | Prepared recording duration; supported server usage can supply a response-side value when metrics are merged.                                                       |
+| `audio_tokens`                   | Tokens  | Server usage identifying audio tokens, or a count derivable from reported usage. Not inferred from bytes or duration.                                               |
 
 The input guide's `encode_sample_rate` controls the rate of media it re-encodes. Already encoded records such as `synthetic_audio` output pass through unchanged. For those records, configure sample rate on the generator. Input bytes/frames/seconds describe the prepared workload, which can differ from the original file after resampling, channel conversion, or truncation.
 
@@ -23,14 +23,17 @@ Frames and scalar samples differ for multichannel audio: one second at 24 kHz ha
 
 ### Input metric availability
 
-| Workload | Prepared bytes, frames, seconds | Audio tokens | Returned output measurements |
-| --- | --- | --- | --- |
-| Transcription, complete response | Available from input preparation | Conditional on usable server usage | Text counts and request latency; no audio generation timing. |
-| Transcription, streamed text | Available from input preparation | Conditional on usable server usage | Text counts and applicable text stream timing. |
-| Translation, complete or supported text stream | Available from input preparation | Conditional on usable server usage | Translated text and applicable text timing. |
-| Chat with audio input and text output | Available from input preparation | Conditional on usage breakdown | Text output metrics. |
-| Speech with reference audio | Available from reference preparation | Supported Speech usage headers or SSE details; raw stream does not extract usage | Generated audio metrics described below. |
-| Chat with audio input and output | Available from input preparation | Conditional on usage breakdown | Both input metrics and generated audio metrics. |
+GuideLLM records bytes, frames, and duration when it encodes an input. A pre-encoded `audio_file` item containing audio bytes passes through unchanged. For that item, each input measurement is available only if its `audio_bytes`, `audio_samples`, or `audio_seconds` field is also supplied. A server response may independently provide supported duration or token usage.
+
+| Workload                                                                                                                                                                                                 | Input bytes, frames, seconds                                        | Audio tokens                                                                     | Returned output measurements                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Transcription, complete response                                                                                                                                                                         | Available when the corresponding field is present on the audio item | Conditional on usable server usage                                               | Text counts and request latency; no audio generation timing. |
+| Transcription, streamed text                                                                                                                                                                             | Available when the corresponding field is present on the audio item | Conditional on usable server usage                                               | Text counts and applicable text stream timing.               |
+| Translation, complete or supported text stream                                                                                                                                                           | Available when the corresponding field is present on the audio item | Conditional on usable server usage                                               | Translated text and applicable text timing.                  |
+| Chat with audio input and text output                                                                                                                                                                    | Available when the corresponding field is present on the audio item | Conditional on usage breakdown                                                   | Text output metrics.                                         |
+| Speech with reference audio                                                                                                                                                                              | Available when the corresponding field is present on the audio item | Supported Speech usage headers or SSE details; raw stream does not extract usage | Generated audio metrics described below.                     |
+| Chat with audio input and output                                                                                                                                                                         | Available when the corresponding field is present on the audio item | Conditional on usage breakdown                                                   | Both input metrics and generated audio metrics.              |
+| “Corresponding field” here means `audio_bytes` for bytes, `audio_samples` for frames, and `audio_seconds` for duration. The fields are independent: an item can provide one without providing all three. |                                                                     |                                                                                  |                                                              |
 
 For transcription/translation, usage can identify token counts or only duration. Supported usage keys include input/output token totals and detail objects as well as prompt/completion naming. If an input total is known without a modality split, GuideLLM can preserve it as `unclassified_total_tokens` while `audio_tokens` remains unknown. It does not count the entire total as both text and audio. Contradictory or invalid usage fields can fail response parsing.
 
@@ -46,31 +49,31 @@ An input recording does not itself produce output audio TTFP, RTF, underrun, or 
 
 ### Definitions and sources
 
-| Request field in `output_metrics` | Unit | Meaning and required data |
-| --- | --- | --- |
-| `audio_bytes` | Bytes | Received audio payload bytes, after base64 decoding for Chat/SSE. Container headers count; protocol framing and base64 expansion do not. |
-| `audio_samples` | Frames | Generated waveform frames from metadata, supported PCM/WAV layout, or decoding. |
-| `audio_seconds` | Seconds | Generated duration from supported metadata, frame count/rate, or decoding. |
-| `audio_tokens` | Tokens | Reported audio/codec token count. Payload length does not establish a token count. |
-| `audio_ttfp_ms` | Milliseconds | Client request start to the first qualifying audio arrival; streaming only. |
-| `audio_rtf` | Ratio | Elapsed client time to audio completion divided by positive generated duration. |
-| `audio_underrun_seconds` | Seconds | Largest individual starvation gap in a simulated playback buffer. |
-| `audio_continuity_ok` | `0` or `1` | `1` if the largest simulated gap is at most `0.1` seconds, otherwise `0`. Unknown when the simulation cannot be performed. |
+| Request field in `output_metrics` | Unit         | Meaning and required data                                                                                                                |
+| --------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `audio_bytes`                     | Bytes        | Received audio payload bytes, after base64 decoding for Chat/SSE. Container headers count; protocol framing and base64 expansion do not. |
+| `audio_samples`                   | Frames       | Generated waveform frames from metadata, supported PCM/WAV layout, or decoding.                                                          |
+| `audio_seconds`                   | Seconds      | Generated duration from supported metadata, frame count/rate, or decoding.                                                               |
+| `audio_tokens`                    | Tokens       | Reported audio/codec token count. Payload length does not establish a token count.                                                       |
+| `audio_ttfp_ms`                   | Milliseconds | Client request start to the first qualifying audio arrival; streaming only.                                                              |
+| `audio_rtf`                       | Ratio        | Elapsed client time to audio completion divided by positive generated duration.                                                          |
+| `audio_underrun_seconds`          | Seconds      | Largest individual starvation gap in a simulated playback buffer.                                                                        |
+| `audio_continuity_ok`             | `0` or `1`   | `1` if the largest simulated gap is at most `0.1` seconds, otherwise `0`. Unknown when the simulation cannot be performed.               |
 
 ### Output metric availability
 
 “Conditional” means that the response must supply the required metadata, usable waveform/layout, or usage. The table assumes a successfully parsed response; failed or partial requests can retain fewer measurements.
 
-| Response mode | Bytes | Frames / duration | Audio tokens | TTFP | RTF | Underrun / continuity |
-| --- | --- | --- | --- | --- | --- | --- |
-| Speech, complete WAV | Yes | From supported WAV layout or decode | Conditional on usage headers | No | With positive duration | No |
-| Speech, complete encoded audio | Yes | Metadata and/or decode | Conditional on usage headers | No | With positive duration | No |
-| Speech, complete headerless PCM | Yes | Conditional on layout; server duration may exist without frames | Conditional on usage headers | No | With positive duration | No |
-| Speech, raw PCM/WAV stream | Yes | Conditional on layout | Not extracted | With qualifying frames | With positive duration | With complete stream, layout, and arrival timing |
-| Speech SSE | Yes | Conditional on layout, metadata, or supported decode | Conditional on done-event usage | With qualifying frames | With positive duration | With complete stream, layout, and arrival timing |
-| Chat, complete audio | Yes | Conditional on metadata, layout, or decode | Conditional on usage breakdown | No | With positive duration | No |
-| Chat, streamed audio | Yes | Conditional on packet metadata, layout, or decode | Conditional on usage breakdown | With parsed audio payload | With positive duration | With complete stream, packet frames, consistent layout, and arrival timing |
-| Text-only response to an audio input | No generated audio | No generated audio | No generated audio | No | No | No |
+| Response mode                        | Bytes              | Frames / duration                                               | Audio tokens                    | TTFP                      | RTF                    | Underrun / continuity                                                      |
+| ------------------------------------ | ------------------ | --------------------------------------------------------------- | ------------------------------- | ------------------------- | ---------------------- | -------------------------------------------------------------------------- |
+| Speech, complete WAV                 | Yes                | From supported WAV layout or decode                             | Conditional on usage headers    | No                        | With positive duration | No                                                                         |
+| Speech, complete encoded audio       | Yes                | Metadata and/or decode                                          | Conditional on usage headers    | No                        | With positive duration | No                                                                         |
+| Speech, complete headerless PCM      | Yes                | Conditional on layout; server duration may exist without frames | Conditional on usage headers    | No                        | With positive duration | No                                                                         |
+| Speech, raw PCM/WAV stream           | Yes                | Conditional on layout                                           | Not extracted                   | With qualifying frames    | With positive duration | With complete stream, layout, and arrival timing                           |
+| Speech SSE                           | Yes                | Conditional on layout, metadata, or supported decode            | Conditional on done-event usage | With qualifying frames    | With positive duration | With complete stream, layout, and arrival timing                           |
+| Chat, complete audio                 | Yes                | Conditional on metadata, layout, or decode                      | Conditional on usage breakdown  | No                        | With positive duration | No                                                                         |
+| Chat, streamed audio                 | Yes                | Conditional on packet metadata, layout, or decode               | Conditional on usage breakdown  | With parsed audio payload | With positive duration | With complete stream, packet frames, consistent layout, and arrival timing |
+| Text-only response to an audio input | No generated audio | No generated audio                                              | No generated audio              | No                        | No                     | No                                                                         |
 
 #### Token usage by response mode
 
@@ -149,14 +152,14 @@ The audio summaries provide distribution statistics, but do not add confidence i
 
 ### Console, CSV, and HTML
 
-| Output | Where to look |
-| --- | --- |
-| Console usage | `Audio Metrics Statistics (Completed Requests)` for tokens, frames, seconds, bytes, and usage rates. |
+| Output             | Where to look                                                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Console usage      | `Audio Metrics Statistics (Completed Requests)` for tokens, frames, seconds, bytes, and usage rates.                                                                                   |
 | Console generation | `Audio Generation Statistics (Completed Requests)` for available TTFP, RTF, underrun, and continuity. Timing distributions show median, mean, and p95; continuity shows its mean rate. |
-| Console aggregates | `Audio Benchmark Summary` for generated seconds, measured duration, audio throughput, and aggregate RTF. |
-| CSV distributions | `Audio Frames`, `Audio Seconds`, `Audio TTFP (ms)`, `Audio RTF`, `Audio Underrun (seconds)`, and `Audio Continuity OK rate (0-1)`, along with tokens/bytes when known. |
-| CSV aggregates | `Audio Summary` groups: `Generated Output Audio`, `Measured Benchmark Duration`, `Audio Throughput`, `Aggregate RTF`. |
-| HTML | Audio modality details and benchmark summary rows. Audio zeros are retained when measured. |
+| Console aggregates | `Audio Benchmark Summary` for generated seconds, measured duration, audio throughput, and aggregate RTF.                                                                               |
+| CSV distributions  | `Audio Frames`, `Audio Seconds`, `Audio TTFP (ms)`, `Audio RTF`, `Audio Underrun (seconds)`, and `Audio Continuity OK rate (0-1)`, along with tokens/bytes when known.                 |
+| CSV aggregates     | `Audio Summary` groups: `Generated Output Audio`, `Measured Benchmark Duration`, `Audio Throughput`, `Aggregate RTF`.                                                                  |
+| HTML               | Audio modality details and benchmark summary rows. Audio zeros are retained when measured.                                                                                             |
 
 CSV uses multiple header rows identifying the group, status/direction, and statistic, rather than simple dotted JSON paths. Missing measurements can omit their columns.
 
@@ -164,20 +167,20 @@ CSV uses multiple header rows identifying the group, status/direction, and stati
 
 For benchmark index `i` and retained request index `j`:
 
-| Measurement | Path |
-| --- | --- |
-| Input request audio | `benchmarks[i].requests.<status>[j].input_metrics.audio_*` |
-| Output request audio | `benchmarks[i].requests.<status>[j].output_metrics.audio_*` |
-| Retained audio payloads | `benchmarks[i].requests.<status>[j].output_media` |
-| Input duration summary | `benchmarks[i].metrics.audio.seconds.input.<status>` |
-| Output duration summary | `benchmarks[i].metrics.audio.seconds.output.<status>` |
-| Generated successful seconds | `benchmarks[i].metrics.audio.seconds.output.successful.total_sum` |
-| TTFP mean | `benchmarks[i].metrics.audio.ttfp_ms.output.successful.mean` |
-| RTF mean | `benchmarks[i].metrics.audio.rtf.output.successful.mean` |
-| Underrun p95 | `benchmarks[i].metrics.audio.underrun_seconds.output.successful.percentiles.p95` |
-| Continuity pass fraction | `benchmarks[i].metrics.audio.continuity_ok_rate.output.successful.mean` |
-| Audio throughput | `benchmarks[i].metrics.audio.audio_throughput` |
-| Aggregate RTF | `benchmarks[i].metrics.audio.aggregate_rtf` |
+| Measurement                  | Path                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------- |
+| Input request audio          | `benchmarks[i].requests.<status>[j].input_metrics.audio_*`                       |
+| Output request audio         | `benchmarks[i].requests.<status>[j].output_metrics.audio_*`                      |
+| Retained audio payloads      | `benchmarks[i].requests.<status>[j].output_media`                                |
+| Input duration summary       | `benchmarks[i].metrics.audio.seconds.input.<status>`                             |
+| Output duration summary      | `benchmarks[i].metrics.audio.seconds.output.<status>`                            |
+| Generated successful seconds | `benchmarks[i].metrics.audio.seconds.output.successful.total_sum`                |
+| TTFP mean                    | `benchmarks[i].metrics.audio.ttfp_ms.output.successful.mean`                     |
+| RTF mean                     | `benchmarks[i].metrics.audio.rtf.output.successful.mean`                         |
+| Underrun p95                 | `benchmarks[i].metrics.audio.underrun_seconds.output.successful.percentiles.p95` |
+| Continuity pass fraction     | `benchmarks[i].metrics.audio.continuity_ok_rate.output.successful.mean`          |
+| Audio throughput             | `benchmarks[i].metrics.audio.audio_throughput`                                   |
+| Aggregate RTF                | `benchmarks[i].metrics.audio.aggregate_rtf`                                      |
 
 `<status>` is `successful`, `incomplete`, or `errored`. Summary objects contain counts and distribution statistics; percentile values are nested under `percentiles`. Request fields use `audio_ttfp_ms`, while the summary key is `ttfp_ms`; request `audio_continuity_ok` becomes summary `continuity_ok_rate`.
 

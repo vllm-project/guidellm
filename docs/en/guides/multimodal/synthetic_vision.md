@@ -13,7 +13,7 @@ Synthetic visual data is useful when you want to control payload shape precisely
 Install GuideLLM with the `vision` extra to enable image and video synthesis:
 
 ```bash
-pip install guidellm[vision]
+pip install 'guidellm[vision]'
 ```
 
 ## Synthetic image

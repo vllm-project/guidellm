@@ -23,10 +23,10 @@ vllm serve fixie-ai/ultravox-v0_5-llama-3_2-1b
 Next, either on the same instance or another machine that can reach your server (recommended), install GuideLLM with audio support:
 
 ```bash
-pip install guidellm[audio,recommended]
+pip install 'guidellm[audio,recommended]'
 ```
 
-Finally, ensure you have a dataset with supported audio files for benchmarking. GuideLLM can handle audio data from Hugging Face datasets, local files, URLs, etc. For the examples below, we’ll use the `openslr/librispeech_asr` dataset.
+Finally, ensure you have a dataset with supported audio files for benchmarking. GuideLLM can handle audio data from Hugging Face datasets, local files, URLs, etc. The transcription and Chat examples below use `openslr/librispeech_asr`; the translation example uses French audio from `google/fleurs`.
 
 ## Processing Options
 
@@ -41,10 +41,10 @@ Next, the desired audio column within the deserializable data source must be sup
 - Hugging Face Audio feature (preferred)
 - Local file paths (e.g., .wav, .mp3, .flac)
 - URLs pointing to audio files
-- Base64-encoded audio data
-- Numpy or PyTorch arrays with raw audio samples (one-dimensional mono or channel-first arrays)
+- Encoded audio bytes (decode base64 text to bytes before supplying it; a base64 string is not accepted)
+- Floating-point NumPy or PyTorch arrays with raw audio samples (one-dimensional mono or channel-first arrays)
 
-Raw floating-point arrays require a sample rate and are converted to float32 for encoding. For example, an audio item can be provided as `{"data": samples, "sample_rate": 16000}`, where `samples` has shape `(num_samples,)` for mono or `(num_channels, num_samples)` for multiple channels.
+Convert integer sample arrays to floating point before encoding. Raw floating-point arrays require a sample rate and are converted to float32 for encoding. For example, an audio item can be provided as `{"data": samples, "sample_rate": 16000}`, where `samples` has shape `(num_samples,)` for mono or `(num_channels, num_samples)` for multiple channels.
 
 You can also generate audio without a dataset using `--data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=sine,format=wav`. The generated column is `audio`. Supported content types are `sine`, `noise`, and `silence`; see [Synthetic Audio Data](../datasets.md#synthetic-audio-data) for all parameters. Synthetic waveforms exercise the serving path but do not contain meaningful speech for recognition or conversational tasks.
 
@@ -186,13 +186,13 @@ The above command benchmarks the audio/transcriptions endpoint on the target ser
 ......
 
 ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 16000.0 | 16000.0 | 129722.1 | 141848.5 | 6.4  | 16.8  | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
+| Benchmark   |           Input Tokens           |                Input Frames                 |       Input Seconds       |               Input Bytes                |
+| Strategy    |  Per Request   |   Per Second    |     Per Request     |      Per Second       | Per Request | Per Second  |    Per Request     |     Per Second      |
+|             | Mdn   | p95    | Mdn    | Mean   | Mdn      | p95      | Mdn       | Mean      | Mdn  | p95  | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
+|-------------|-------|--------|--------|--------|----------|----------|-----------|-----------|------|------|------|------|---------|----------|----------|----------|
+| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 102400.0 | 268800.0 | 1204800.0 | 1166400.0 | 6.4  | 16.8 | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
 
 ......
 ......
@@ -238,13 +238,13 @@ The above command benchmarks the audio/translations endpoint on the target serve
 ......
 
 ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7483.6 | 7563.5 | 16000.0 | 16000.0 | 133404.0 | 146385.0 | 6.4  | 16.8  | 74.5 | 75.2 | 52172.0 | 135692.0 | 603620.5 | 611706.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
+| Benchmark   |           Input Tokens           |                Input Frames                 |       Input Seconds       |               Input Bytes                |
+| Strategy    |  Per Request   |   Per Second    |     Per Request     |      Per Second       | Per Request | Per Second  |    Per Request     |     Per Second      |
+|             | Mdn   | p95    | Mdn    | Mean   | Mdn      | p95      | Mdn       | Mean      | Mdn  | p95  | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
+|-------------|-------|--------|--------|--------|----------|----------|-----------|-----------|------|------|------|------|---------|----------|----------|----------|
+| synchronous | 642.0 | 1688.0 | 7483.6 | 7563.5 | 102400.0 | 268800.0 | 1192000.0 | 1203200.0 | 6.4  | 16.8 | 74.5 | 75.2 | 52172.0 | 135692.0 | 603620.5 | 611706.4 |
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
 
 ......
 ......
@@ -292,21 +292,21 @@ The above command benchmarks the chat/completions endpoint on the target server 
 ......
 
 ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 16000.0 | 16000.0 | 129722.1 | 141848.5 | 6.4  | 16.8  | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
+| Benchmark   |           Input Tokens           |                Input Frames                 |       Input Seconds       |               Input Bytes                |
+| Strategy    |  Per Request   |   Per Second    |     Per Request     |      Per Second       | Per Request | Per Second  |    Per Request     |     Per Second      |
+|             | Mdn   | p95    | Mdn    | Mean   | Mdn      | p95      | Mdn       | Mean      | Mdn  | p95  | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
+|-------------|-------|--------|--------|--------|----------|----------|-----------|-----------|------|------|------|------|---------|----------|----------|----------|
+| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 102400.0 | 268800.0 | 1204800.0 | 1166400.0 | 6.4  | 16.8 | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
+|=============|=======|========|========|========|==========|==========|===========|===========|======|======|======|======|=========|==========|==========|==========|
 
-ℹ GuideLLM Request Metrics Statistics (Completed Requests)
-|=============|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|
-| Benchmark   | Request Latency (ms)          ||||| Output Tokens / Sec          ||||| Time to First Token (ms)      ||||| Time per Output Token (ms)    |||||
-| Strategy    | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 |
-|-------------|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|
-| synchronous | 125.4 | 130.2 | 125.4 | 145.1 | 150.2| 160.5| 45.2  | 44.8  | 45.2  | 42.1  | 41.5 | 40.2| 25.1  | 26.5  | 25.1  | 30.2  | 32.5 | 35.1| 22.1  | 22.3  | 22.1  | 23.7  | 24.1 | 24.8|
-|=============|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|
+ℹ Request Latency Statistics (Completed Requests)
+|=============|========|========|========|======|======|======|======|======|======|======|======|======|======|======|======|
+| Benchmark   |  Request Latency (Sec)   |     TTFT (ms)      |     TTFOT (ms)     |      ITL (ms)      |     TPOT (ms)      |
+| Strategy    | Mean   | Mdn    | p95    | Mean | Mdn  | p95  | Mean | Mdn  | p95  | Mean | Mdn  | p95  | Mean | Mdn  | p95  |
+|-------------|--------|--------|--------|------|------|------|------|------|------|------|------|------|------|------|------|
+| synchronous | 0.1302 | 0.1254 | 0.1502 | 26.5 | 25.1 | 32.5 | 26.5 | 25.1 | 32.5 | 22.3 | 22.1 | 24.1 | 22.3 | 22.1 | 24.1 |
+|=============|========|========|========|======|======|======|======|======|======|======|======|======|======|======|======|
 
 ✔ Benchmarking complete, generated 1 benchmark(s)
 …   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json

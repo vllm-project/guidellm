@@ -11,7 +11,7 @@ Use GuideLLM's built-in mock server to exercise audio requests, response parsing
 Install [GuideLLM with audio support](audio.md#setup). Start the mock server in a terminal:
 
 ```bash
-uv run guidellm mock-server \
+guidellm mock-server \
   --host 127.0.0.1 \
   --port 8000 \
   --model gpt2 \
@@ -37,7 +37,7 @@ The health response should indicate `healthy`, and the model list should include
 Generate a two-second 16 kHz mono clip and send it as a multipart upload:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=gpt2,request_format=/v1/audio/transcriptions,stream=false \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=sine,format=wav \
@@ -55,7 +55,7 @@ The server returns fabricated transcription text. Input metrics should describe 
 The translation route accepts the same input upload shape:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,model=gpt2,request_format=/v1/audio/translations,stream=false \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_audio,duration_seconds=2,sample_rate=16000,content=noise,format=wav \
@@ -73,7 +73,7 @@ The returned text is a fixed mock translation. Changing `content` does not test 
 Combine a text source with synthetic audio and explicitly map both:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/chat/completions","stream":true,"extras":{"body":{"max_tokens":16}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Describe the sound in this recording."]}}' \
@@ -90,13 +90,13 @@ The mock generates text independently of the recording's content. Input audio is
 
 ### Input controls and limitations
 
-| Setting | Effect |
-| --- | --- |
+| Setting                                                     | Effect                                                                                                                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Data `duration_seconds`, `sample_rate`, `content`, `format` | Controls the generated input clip. Defaults and supported formats are in [Synthetic Audio Data](../datasets.md#synthetic-audio-data). |
-| Server `--audio-tokens-per-second` | Controls approximate audio input token charging; default `25.0`. |
-| Server `--processor` | Selects tokenization of mock text. |
-| Backend `stream=false` | Required for the mock transcription/translation JSON responses. |
-| Chat `max_tokens` and server `--output-tokens` | Bound simulated text output; they do not set input audio duration. |
+| Server `--audio-tokens-per-second`                          | Controls approximate audio input token charging; default `25.0`.                                                                      |
+| Server `--processor`                                        | Selects tokenization of mock text.                                                                                                    |
+| Backend `stream=false`                                      | Required for the mock transcription/translation JSON responses.                                                                       |
+| Chat `max_tokens` and server `--output-tokens`              | Bound simulated text output; they do not set input audio duration.                                                                    |
 
 Mock audio usage estimates duration from payload size and format, rather than decoding the recording as an inference model would. It can differ from the prepared waveform duration, especially for compressed formats or different sample rates. With default response preference, a supported returned input duration can override the prepared duration. Use [metric preference](audio_metrics.md#input-metric-availability) when investigating this difference, and inspect both sent data and reported metrics.
 
@@ -107,7 +107,7 @@ The transcription/translation mock usage reports aggregate prompt tokens without
 ### Complete Speech response
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/audio/speech","stream":false,"extras":{"body":{"response_format":"wav"}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_text,prompt_tokens=16,output_tokens=32 \
@@ -125,7 +125,7 @@ The synthetic text `output_tokens=32` becomes Speech `max_new_tokens`, but the m
 ### Speech SSE
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/audio/speech","stream":true,"extras":{"body":{"response_format":"pcm","stream_format":"sse"}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_text,prompt_tokens=16,output_tokens=32 \
@@ -141,7 +141,7 @@ The server sends two PCM payloads, layout metadata, and `speech.audio.done` with
 ### Raw Speech stream
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/audio/speech","stream":true,"extras":{"body":{"response_format":"pcm","stream_format":"audio"}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_text,prompt_tokens=16,output_tokens=32 \
@@ -159,7 +159,7 @@ For either stream example, `response_format=wav` requests a WAV header followed 
 ### Chat text and audio output
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/chat/completions","stream":true,"extras":{"body":{"modalities":["text","audio"],"max_tokens":16}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_text,prompt_tokens=16,output_tokens=16 \
@@ -177,7 +177,7 @@ Repeat with `stream=false` for a complete Chat response, or set `modalities` to 
 For a complete audio-only response, use:
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/chat/completions","stream":false,"extras":{"body":{"modalities":["audio"]}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data kind=synthetic_text,prompt_tokens=16,output_tokens=16 \
@@ -193,7 +193,7 @@ Expect audio bytes, frames, duration, and RTF, with no stream TTFP or continuity
 ### Audio input and output in one Chat run
 
 ```bash
-uv run guidellm run \
+guidellm run \
   --backend '{"kind":"openai_http","target":"http://localhost:8000","model":"gpt2","request_format":"/v1/chat/completions","stream":true,"extras":{"body":{"modalities":["text","audio"],"max_tokens":16}}}' \
   --tokenizer kind=huggingface_auto,model=gpt2 \
   --data '{"kind":"in_memory_dict","data":{"prompt":["Listen and answer with a short spoken description."]}}' \
@@ -210,15 +210,15 @@ Inspect input and output seconds separately: they describe a two-second prepared
 
 ### Output controls and limitations
 
-| Control | Speech mock | Chat mock |
-| --- | --- | --- |
-| `response_format` | `wav` or `pcm` | Generated payloads follow the mock's WAV implementation. |
-| Request body `sample_rate` | Positive integer; default 16 kHz | Does not select the fixed Chat mock's rate. |
-| Server `--request-latency` | Not applied by Speech | Used by the complete text generation path. |
-| Server `--ttft-ms`, `--itl-ms` and their deviations | Not applied by Speech | Affect text simulation, not independent audio packet pacing. |
-| Server `--output-tokens` | Does not change fixed audio duration | Controls simulated text, subject to request limits. |
-| Voice/reference fields | Do not perform voice cloning | Do not perform voice conditioning. |
-| `--fail-after-requests`, `--max-concurrent-requests` | Common generation wrapper applies | Common generation wrapper applies. |
+| Control                                              | Speech mock                          | Chat mock                                                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `response_format`                                    | `wav` or `pcm`                       | Generated payloads follow the mock's WAV implementation.                                                                                    |
+| Request body `sample_rate`                           | Positive integer; default 16 kHz     | Does not select the fixed Chat mock's rate.                                                                                                 |
+| Server `--request-latency`                           | Not applied                          | Not applied to Chat completions.                                                                                                            |
+| Server `--ttft-ms`, `--itl-ms` and their deviations  | Not applied                          | TTFT delays complete and streamed Chat responses; ITL adds waits when text tokens are generated. Neither independently paces audio packets. |
+| Server `--output-tokens`                             | Does not change fixed audio duration | Controls simulated text, subject to request limits.                                                                                         |
+| Voice/reference fields                               | Do not perform voice cloning         | Do not perform voice conditioning.                                                                                                          |
+| `--fail-after-requests`, `--max-concurrent-requests` | Common generation wrapper applies    | Common generation wrapper applies.                                                                                                          |
 
 The mock emits Speech packets without configured audio delays. Chat audio packets also have no independent pacing control. HTTP buffering can coalesce packets into one client arrival. Very small TTFP/RTF, zero underrun, or continuity `1` therefore demonstrate this simulated path only. The mock cannot exercise a tunable audio underrun scenario through its current CLI.
 
@@ -226,15 +226,15 @@ Failure counts and concurrency limits use the generation wrapper for Speech/Chat
 
 ## Inspect and compare results
 
-| Example | Expected distinguishing observations |
-| --- | --- |
-| Transcription/translation | Input waveform metrics and fabricated text; no generated audio. |
-| Input Chat | Input audio and streamed text metrics; no generated audio. |
-| Complete Speech | Generated audio, explicit zero audio tokens, no TTFP/continuity. |
-| Speech SSE | Generated audio, explicit zero audio tokens, applicable TTFP/continuity. |
-| Raw Speech | Generated audio and applicable timing, unavailable output audio token usage. |
-| Streamed Chat output | Text/audio metrics together; audio usage count not supplied. |
-| Combined Chat | Separate input/output audio size and duration measurements. |
+| Example                   | Expected distinguishing observations                                         |
+| ------------------------- | ---------------------------------------------------------------------------- |
+| Transcription/translation | Input waveform metrics and fabricated text; no generated audio.              |
+| Input Chat                | Input audio and streamed text metrics; no generated audio.                   |
+| Complete Speech           | Generated audio, explicit zero audio tokens, no TTFP/continuity.             |
+| Speech SSE                | Generated audio, explicit zero audio tokens, applicable TTFP/continuity.     |
+| Raw Speech                | Generated audio and applicable timing, unavailable output audio token usage. |
+| Streamed Chat output      | Text/audio metrics together; audio usage count not supplied.                 |
+| Combined Chat             | Separate input/output audio size and duration measurements.                  |
 
 With `jq` installed, inspect request measurements without printing audio payloads:
 
