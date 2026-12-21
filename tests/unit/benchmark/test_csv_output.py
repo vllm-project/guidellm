@@ -13,7 +13,11 @@ from guidellm.benchmark.schemas.metrics import (
     SLOAttainmentSummary,
 )
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
-from guidellm.scheduler import ConcurrentStrategy, ThroughputStrategy
+from guidellm.scheduler import (
+    AsyncConstantStrategy,
+    ConcurrentStrategy,
+    ThroughputStrategy,
+)
 from guidellm.schemas import (
     GenerativeRequestStats,
     RequestInfo,
@@ -826,13 +830,13 @@ async def test_written_goodput_columns_align_across_objectives(tmp_path: Path):
     assert rows[6][ttft] == "0.0"
 
 
-async def _write_interval_csv(tmp_path: Path, benchmark) -> list[list[str]]:
-    """Write one benchmark through the CSV output and read the rows back.
+async def _write_interval_csv(tmp_path: Path, *benchmarks) -> list[list[str]]:
+    """Write benchmarks through the CSV output and read the rows back.
 
     ## WRITTEN BY AI ##
     """
     output = GenerativeBenchmarkerCSV(output_path=tmp_path / "intervals.csv")
-    path = await output.finalize(report(benchmark))
+    path = await output.finalize(report(*benchmarks))
 
     return list(csv.reader(path.open()))
 
@@ -879,7 +883,20 @@ class TestIntervalColumns:
 
         ## WRITTEN BY AI ##
         """
-        rows = await _write_interval_csv(tmp_path, _interval_benchmark())
+        first_run = _interval_benchmark()
+        second_run = make_benchmark(
+            strategy=AsyncConstantStrategy(rate=1), rps=1, tps=10
+        )
+        second_run.metrics.request_dispatch_delay = (
+            StatusDistributionSummary.from_values(
+                [0.25, 0.75], [], [], uncertainty=SampleUncertainty(confidence=0.95)
+            )
+        )
+        rows = await _write_interval_csv(tmp_path, first_run, second_run)
+
+        headers = list(zip(*rows[:3], strict=True))
+        column = headers.index(("Dispatch Delay", "Successful Sec", "Mean"))
+        assert [row[column] for row in rows[3:]] == ["", "0.5"]
 
         flags = [
             _is_interval_column(group, stat)
