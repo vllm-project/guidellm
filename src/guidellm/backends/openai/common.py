@@ -100,9 +100,7 @@ def format_ws_error(err: Any) -> str:
         if parts:
             return ": ".join(parts)
         try:
-            raw = json.dumps(err)
-            text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-            return text[:500]
+            return json.dumps(err)[:500]
         except (TypeError, ValueError):
             return repr(err)
     if err is None or err == "":

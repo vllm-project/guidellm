@@ -603,14 +603,14 @@ class Serializer:
 
         return model_class.model_validate_json(json_data)
 
-    def to_sequence_python(self, obj: Any) -> str | bytes:
+    def to_sequence_python(self, obj: Any) -> bytes:
         """
         Serialize Python object to JSON format.
 
         :param obj: Python object to serialize
         :return: JSON string or bytes representation
         """
-        return json.dumps(obj)
+        return json.dumpb(obj)
 
     def from_sequence_python(self, data: str | bytes) -> Any:
         """
