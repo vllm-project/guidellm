@@ -1334,7 +1334,7 @@ async def test_resolve_responses_terminal_error(
 @pytest.mark.asyncio
 @async_timeout(10.0)
 async def test_resolve_responses_tool_call_token_iterations(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ):
     """Count the tool call's added event and argument deltas, not the done event."""
     deltas = ['{"loc', 'ation": "', 'SF"}']
@@ -1364,7 +1364,7 @@ async def test_resolve_responses_tool_call_token_iterations(
         },
         {"type": "response.completed", "response": {"id": "resp-1"}},
     ]
-    httpx2_mock.route(url="http://test/v1/responses").respond(
+    respx_mock.route(url="http://test/v1/responses").respond(
         headers={"Content-Type": "text/event-stream"},
         content=_async_stream_chunks(
             [("data: " + json.dumps(event) + "\n\n").encode() for event in events]
