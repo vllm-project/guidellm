@@ -53,6 +53,16 @@ class GenerationResponse(StandardBaseModel):
         default=None,
         description="Unique identifier matching the original vLLM Response ID.",
     )
+    response_status: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Provider response status, independent of scheduler status.",
+    )
+    response_incomplete_reason: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Reason the provider marked the response incomplete.",
+    )
     request_args: str | None = Field(
         description="Arguments passed to the backend for request processing."
     )
@@ -150,6 +160,8 @@ class GenerationResponse(StandardBaseModel):
         out_stats = GenerativeRequestStats(
             request_id=self.request_id,
             response_id=self.response_id,
+            response_status=self.response_status,
+            response_incomplete_reason=self.response_incomplete_reason,
             request_args=self.request_args,
             output=self.text,
             reasoning_output=self.reasoning_text,
