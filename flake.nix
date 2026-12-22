@@ -51,9 +51,9 @@
             python:
             packages.guidellm.override {
               inherit python;
-              inherit (packages.guidellm) workspace;
+              inherit (packages.guidellm.packageEnv) workspace;
             };
-          inherit (packages.guidellm) pkgs workspace;
+          inherit (packages.guidellm.packageEnv) pkgs workspace;
         }
       ) blueprint.packages;
 
@@ -61,13 +61,8 @@
         system: shells:
         shells
         // blueprint.lib.mkPythonVariants {
-          inherit (blueprint.packages.${system}.guidellm) pkgs workspace;
-          mkVariant =
-            python:
-            shells.default.override {
-              inherit python;
-              isVariant = true;
-            };
+          inherit (blueprint.packages.${system}.guidellm.packageEnv) pkgs workspace;
+          mkVariant = python: shells.default.override { inherit python; };
         }
       ) blueprint.devShells;
     };

@@ -5,14 +5,14 @@
   workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; },
 }:
 let
-  rust = pkgs.rust-bin.stable.latest.default;
+  rust = pkgs.rust-bin.stable.latest;
   rustPlatform = pkgs.makeRustPlatform {
-    cargo = rust;
-    rustc = rust;
+    cargo = rust.cargo;
+    rustc = rust.rustc;
   };
   buildTools = [
     pkgs.pkg-config
-    rust
+    rust.default # Everything in standard rustup
   ]
   ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.patchelf ];
   runtimePrograms = [ pkgs.ffmpeg-headless ];
@@ -87,8 +87,15 @@ in
     nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ buildTools ++ [ pkgs.makeWrapper ];
     buildInputs = (old.buildInputs or [ ]) ++ runtimeLibraries;
     passthru = (old.passthru or { }) // {
-      # Let variant generation reuse Blueprint's pkgs and this workspace.
-      inherit pkgs workspace;
+      # Let consumers reuse various inputs
+      packageEnv = {
+        inherit
+          pkgs
+          workspace
+          rust
+          python
+          ;
+      };
       # Preserve library outputs for the uv-managed development environment.
       inherit runtimeLibraries;
       dist = pythonSet.guidellm.dist;

@@ -1,26 +1,29 @@
 {
   pkgs,
   perSystem,
-  python ? pkgs.python313,
-  isVariant ? false,
+  python ? null,
 }:
 let
   nativeLibraries = pkgs.lib.makeLibraryPath perSystem.self.default.runtimeLibraries;
+  package = perSystem.self.default;
+  packageEnv = package.packageEnv;
 in
 pkgs.mkShell {
-  inputsFrom = [ perSystem.self.default ];
+  inputsFrom = [ package ];
 
   packages = [
-    python
     pkgs.uv
     pkgs.nodejs
-  ];
+    packageEnv.rust.rust-analyzer
+  ]
+  # If Python null, the inputsFrom interpreter will be used
+  ++ pkgs.lib.optional (python != null) python;
 
   env = {
     # tox-uv otherwise prefers the UV wheel bundled with its Python package.
     TOX_UV_PATH = "${pkgs.uv}/bin/uv";
   }
-  // pkgs.lib.optionalAttrs isVariant {
+  // pkgs.lib.optionalAttrs (python != null) {
     UV_PYTHON = python.interpreter;
     UV_PYTHON_DOWNLOADS = "never";
     PYO3_PYTHON = python.interpreter;
