@@ -647,7 +647,7 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
                 return 1
             return 0
 
-        if event_type == "response.output_text.delta":
+        if event_type in ("response.output_text.delta", "response.refusal.delta"):
             delta = data.get("delta", "")
             if delta:
                 self.streaming_texts.append(delta)
@@ -772,4 +772,6 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             for part in item.get("content", []):
                 if part.get("type") == "output_text":
                     texts.append(part.get("text", ""))
+                elif part.get("type") == "refusal":
+                    texts.append(part.get("refusal", ""))
         return "".join(texts) if texts else None
