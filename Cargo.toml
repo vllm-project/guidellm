@@ -12,8 +12,21 @@ license = "Apache-2.0"
 repository = "https://github.com/vllm-project/guidellm"
 
 [workspace.dependencies]
-# Keep the stable ABI baseline aligned with requires-python in pyproject.toml.
-pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311"] }
+# Some future dependencies we might want
+# COMMAND LINE PARSING
+# clap = { version = "4.5.53", features = ["derive"] }
+# ERGONOMIC DATETIMES
+# chrono = "0.4.42"
+# SIMPLE PRETTY ERROR HANDLING
+# color-eyre = "0.6.5"
+# BENCHMARKING
+# criterion = "0.8.1"
+# SUPERPOWERED ITERATORS
+# itertools = "0.14.0"
+# PARALELL ITERATORS
+# rayon = "1.11.0"
+# SERIALISATION / DESERIALISATION
+# serde = { version = "*", features = ["derive"] }
 
 [workspace.lints.clippy]
 ## Lints inspired by https://emschwartz.me/your-clippy-config-should-be-stricter/
