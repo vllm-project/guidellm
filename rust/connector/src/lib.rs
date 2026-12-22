@@ -1,9 +1,9 @@
-//! Python bindings for GuideLLM's Rust libraries.
+//! Python bindings for `GuideLLM`'s Rust libraries.
 
 use pyo3::prelude::*;
 
 #[pyfunction]
-fn hello_world() -> &'static str {
+const fn hello_world() -> &'static str {
     guidellm_core::hello_world()
 }
 
