@@ -7,10 +7,6 @@ on:
         required: true
         type: string
 
-defaults:
-  run:
-    shell: bash .github/actions/setup-nix/shell.sh {0}
-
 jobs:
   quality-checks:
     runs-on: ubuntu-latest
@@ -23,4 +19,4 @@ jobs:
           tox-env: lint-check,type-check,docs-build
       - name: Verify pre-commit checks
         run: |
-          SKIP=ruff-format uv run --no-sync pre-commit run --all-files
+          SKIP=ruff-format pre-commit run --all-files

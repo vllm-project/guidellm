@@ -1,24 +1,8 @@
-name: Setup Nix development environment
-description: Install Nix and configure store, uv, and optional test-data caches
-inputs:
-  python-version:
-    description: Python major.minor version provided by the development shell
-    required: true
-  cache-huggingface:
-    description: Restore and save Hugging Face test data
-    required: false
-    default: "false"
+name: Setup Nix
+description: Install Nix and configure store
 runs:
   using: composite
   steps:
-    - name: Select development shell
-      env:
-        PYTHON_VERSION: ${{ inputs.python-version }}
-        UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
-      shell: bash
-      run: |
-        echo "NIX_DEVSHELL=.#python${PYTHON_VERSION//./}" >> "$GITHUB_ENV"
-        echo "UV_CACHE_DIR=$UV_CACHE_DIR" >> "$GITHUB_ENV"
     - name: Install Nix
       uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
     - name: Cache Nix store
@@ -26,26 +10,3 @@ runs:
       with:
         use-gha-cache: enabled
         use-flakehub: disabled
-    - name: Cache uv
-      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-      with:
-        path: ${{ runner.temp }}/uv-cache
-        key: uv-${{ runner.os }}-${{ runner.arch }}-${{ inputs.python-version }}-${{ hashFiles('flake.lock', 'uv.lock', 'pyproject.toml', 'Cargo.lock') }}
-        restore-keys: |
-          uv-${{ runner.os }}-${{ runner.arch }}-${{ inputs.python-version }}-
-    - name: Cache Hugging Face
-      if: inputs.cache-huggingface == 'true'
-      uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-      with:
-        path: ~/.cache/huggingface
-        key: huggingface-${{ runner.os }}-${{ inputs.python-version }}-${{ github.job }}
-        restore-keys: |
-          huggingface-${{ runner.os }}-${{ inputs.python-version }}-
-          huggingface-${{ runner.os }}-
-    - name: Verify shell interpreter
-      env:
-        EXPECTED_PYTHON: ${{ inputs.python-version }}
-      shell: bash .github/actions/setup-nix/shell.sh {0}
-      run: |
-        uv run --no-project python -c \
-          'import os, sys; actual = f"{sys.version_info.major}.{sys.version_info.minor}"; print(sys.executable, actual); assert actual == os.environ["EXPECTED_PYTHON"]'

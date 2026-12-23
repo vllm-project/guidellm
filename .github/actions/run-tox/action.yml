@@ -14,17 +14,14 @@ runs:
   using: "composite"
   steps:
     - name: Setup Nix development environment
-      uses: ./.github/actions/setup-nix
+      uses: ./.github/actions/nix-develop
       with:
         python-version: ${{ inputs.python-version }}
         cache-huggingface: "true"
-    - name: Install tox tooling
-      shell: bash .github/actions/setup-nix/shell.sh {0}
-      run: uv sync --frozen --only-group env
     - name: Run tox
+      shell: bash
       run: |
-        uv run --no-sync tox run -e "${{ inputs.tox-env }}" -- ${{ inputs.tox-args }} || ret=$?
+        tox run -e "${{ inputs.tox-env }}" -- ${{ inputs.tox-args }} || ret=$?
         # errno 5 means all tests were filtered out, ignore
         if [[ "${ret:-0}" -eq 5 ]]; then exit 0; fi
         exit "${ret:-0}"
-      shell: bash .github/actions/setup-nix/shell.sh {0}

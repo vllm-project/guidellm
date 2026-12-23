@@ -18,12 +18,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-nix
-        with:
-          python-version: "3.11"
       - name: Read Cargo version
         id: version
-        shell: bash .github/actions/setup-nix/shell.sh {0}
         run: |
           version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -43,14 +39,9 @@ jobs:
             system: aarch64-darwin
             sdist: false
     runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash .github/actions/setup-nix/shell.sh {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-nix
-        with:
-          python-version: "3.13"
       - name: Build Nix distributions
         env:
           INCLUDE_SDIST: ${{ matrix.sdist }}
