@@ -14,7 +14,6 @@ pkgs.mkShell {
   packages = [
     pkgs.uv
     pkgs.nodejs
-    packageEnv.rust.rust-analyzer
   ]
   # If Python null, the inputsFrom interpreter will be used
   ++ pkgs.lib.optional (python != null) python;

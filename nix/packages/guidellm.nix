@@ -5,14 +5,14 @@
   workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; },
 }:
 let
-  rust = pkgs.rust-bin.stable.latest;
+  rust = pkgs.rust-bin.fromRustupToolchainFile ../../rust-toolchain.toml;
   rustPlatform = pkgs.makeRustPlatform {
-    cargo = rust.cargo;
-    rustc = rust.rustc;
+    cargo = rust;
+    rustc = rust;
   };
   buildTools = [
     pkgs.pkg-config
-    rust.default # Everything in standard rustup
+    rust
   ]
   ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.patchelf ];
   runtimePrograms = [ pkgs.ffmpeg-headless ];
