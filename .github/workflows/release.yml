@@ -16,6 +16,8 @@ jobs:
 
   distributions:
     uses: ./.github/workflows/distributions.yml
+    with:
+      expected-tag: ${{ github.ref_name }}
 
   publish:
     needs: [tests, distributions]

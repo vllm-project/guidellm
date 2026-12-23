@@ -23,6 +23,15 @@ let
       pkgs.stdenv.cc.cc.lib
       pkgs.zlib
     ];
+  version =
+    let
+      # uv2nix can't read dynamic versions, so read it from Cargo.toml
+      cargoVersion = (pkgs.lib.importTOML ../../Cargo.toml).workspace.package.version;
+      # Convert to the PEP 440 spelling
+      pep440Version = builtins.replaceStrings [ "-dev." ] [ ".dev" ] cargoVersion;
+      parsedVersion = inputs.pyproject-nix.lib.pep440.parseVersion pep440Version;
+    in
+      builtins.deepSeq parsedVersion parsedVersion.str;
   pythonSet =
     (pkgs.callPackage inputs.pyproject-nix.build.packages {
       inherit python;
@@ -34,6 +43,10 @@ let
           (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
           (_final: prev: {
             guidellm = prev.guidellm.overrideAttrs (old: {
+              # Patch the version because uv2nix cannot read dynamic versions
+              inherit version;
+              __intentionallyOverridingVersion = true;
+              name = "${old.pname}-${version}";
               outputs = [
                 "out"
                 "dist"

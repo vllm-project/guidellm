@@ -2,6 +2,10 @@ name: Distribution Artifacts
 
 on:
   workflow_call:
+    inputs:
+      expected-tag:
+        type: string
+        required: false
     outputs:
       version:
         description: Package version
@@ -18,11 +22,22 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Read Cargo version
+      - uses: ./.github/actions/setup-nix
+      - name: Read package version from nix
         id: version
         run: |
-          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          version=$(nix eval --raw '.#guidellm.version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check tag matches package version
+        if: inputs.expected-tag != ''
+        env:
+          TAG: ${{ inputs.expected-tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ "$TAG" != "v$VERSION" ]]; then
+            echo "::error::Tag $TAG does not match package version $VERSION"
+            exit 1
+          fi
 
   build:
     strategy:
