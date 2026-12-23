@@ -1,5 +1,17 @@
 { inputs, ... }:
 {
+  # Return the default uv workspace
+  defaultUvWorkspace = inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; };
+
+  # Return the default python interpreter (read from .python-version)
+  defaultPython =
+    pkgs:
+    let
+      version = pkgs.lib.trim (builtins.readFile ../../.python-version);
+      attr = "python" + pkgs.lib.replaceStrings [ "." ] [ "" ] (pkgs.lib.versions.majorMinor version);
+    in
+    pkgs.${attr} or (throw "No nixpkgs interpreter for Python ${version}");
+
   # Generate a set of Python variants for the given package
   mkPythonVariants =
     {

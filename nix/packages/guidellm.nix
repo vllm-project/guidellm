@@ -1,8 +1,9 @@
 {
   inputs,
+  flake,
   pkgs,
-  python ? pkgs.python313,
-  workspace ? inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; },
+  python ? flake.lib.defaultPython pkgs,
+  workspace ? flake.lib.defaultUvWorkspace,
 }:
 let
   rust = pkgs.rust-bin.fromRustupToolchainFile ../../rust-toolchain.toml;
