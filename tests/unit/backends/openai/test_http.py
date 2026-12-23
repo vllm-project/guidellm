@@ -1954,3 +1954,163 @@ class TestOpenAIHTTPBackendCredentialMasking:
         request = route.calls.last.request
         assert request.url.params["api_key"] == "param-secret"
         assert request.url.params["api-version"] == "2024-10-21"
+
+
+async def _collect_lines(chunks: list[bytes]) -> list[str]:
+    """Run chunks through ``OpenAIHTTPBackend._aiter_lines`` and collect lines."""
+    backend = _make_backend(target="http://test")
+    response = httpx2.Response(200, content=_async_stream_chunks(chunks))
+    return [line async for line in backend._aiter_lines(response)]
+
+
+class TestAiterLines:
+    """Tests for splitting a streamed response into SSE lines (issue #1202)."""
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\u0085", "\x1c"])
+    async def test_only_newline_ends_a_line(self, separator: str):
+        """
+        A character that ``str.splitlines`` treats as a line break, left
+        unescaped inside a JSON string, stays inside its ``data:`` line.
+
+        ## WRITTEN BY AI ##
+        """
+        payload = json.dumps(
+            {"choices": [{"delta": {"content": f"a{separator}b"}}]},
+            ensure_ascii=False,
+        )
+
+        lines = await _collect_lines([f"data: {payload}\n\n".encode()])
+
+        assert lines == [f"data: {payload}"]
+        assert json.loads(lines[0][len("data: ") :])
+
+    @pytest.mark.sanity
+    @pytest.mark.asyncio
+    async def test_crlf_line_endings(self):
+        """
+        A ``\\r`` before ``\\n`` is dropped and ``\\r\\n\\r\\n`` dispatches.
+
+        ## WRITTEN BY AI ##
+        """
+        lines = await _collect_lines([b"data: one\r\n\r\ndata: two\r\n\r\n"])
+
+        assert lines == ["data: one", "data: two"]
+
+    @pytest.mark.sanity
+    @pytest.mark.asyncio
+    async def test_line_split_across_chunks(self):
+        """
+        A line split across reads, including inside a multi-byte character,
+        comes out whole.
+
+        ## WRITTEN BY AI ##
+        """
+        event = "data: héllo\u2028wörld\n\n".encode()
+        cut = event.index("ö".encode()) + 1  # Inside the two-byte character
+
+        lines = await _collect_lines(
+            [event[:5], event[5:cut], event[cut:-1], event[-1:], b"data: [DONE]\n\n"]
+        )
+
+        assert lines == ["data: héllo\u2028wörld", "data: [DONE]"]
+
+    @pytest.mark.sanity
+    @pytest.mark.asyncio
+    async def test_event_lines_kept_in_order(self):
+        """
+        Every line of a multi-line event is yielded, in order, and blank
+        lines are not.
+
+        ## WRITTEN BY AI ##
+        """
+        lines = await _collect_lines(
+            [b"event: response.created\ndata: {}\n\n\n", b": keep-alive\n\n"]
+        )
+
+        assert lines == ["event: response.created", "data: {}", ": keep-alive"]
+
+    @pytest.mark.sanity
+    @pytest.mark.asyncio
+    async def test_lines_wait_for_the_dispatching_blank_line(self):
+        """
+        An event's lines are yielded only once the blank line after them
+        arrives.
+
+        ## WRITTEN BY AI ##
+        """
+        reads: list[int] = []
+
+        async def chunks() -> AsyncIterator[bytes]:
+            for index, chunk in enumerate([b"data: a\n", b"\n", b"data: b\n\n"]):
+                reads.append(index)
+                yield chunk
+
+        backend = _make_backend(target="http://test")
+        response = httpx2.Response(200, content=chunks())
+        seen = [(line, len(reads)) async for line in backend._aiter_lines(response)]
+
+        assert seen == [("data: a", 2), ("data: b", 3)]
+
+    @pytest.mark.sanity
+    @pytest.mark.asyncio
+    async def test_unterminated_stream_end(self):
+        """
+        Lines still pending when the stream ends are yielded, including a
+        final line with no line end.
+
+        ## WRITTEN BY AI ##
+        """
+        lines = await _collect_lines([b"data: a\n", b"data: [DONE]"])
+
+        assert lines == ["data: a", "data: [DONE]"]
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0)
+    async def test_resolve_stream_with_unescaped_line_separator(
+        self, respx_mock: httpx2_respx.Router
+    ):
+        """
+        A chat completion stream whose content holds a raw U+2028, as
+        llama-server sends it, completes with the full text.
+
+        ## WRITTEN BY AI ##
+        """
+        payload = {"choices": [{"delta": {"content": "before\u2028after"}}]}
+        respx_mock.route(url="http://test/v1/chat/completions").respond(
+            content=_async_stream_chunks(
+                [
+                    f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode(),
+                    b"data: [DONE]\n\n",
+                ]
+            )
+        )
+        backend = _make_backend(
+            target="http://test",
+            model="test-model",
+            stream=True,
+            validate_backend=False,
+            request_format="/v1/chat/completions",
+        )
+        await backend.process_startup()
+        try:
+            request = GenerationRequest(columns={"text_column": ["test"]})
+            request_info = RequestInfo(
+                request_id="test-id",
+                status="pending",
+                scheduler_node_id=1,
+                scheduler_process_id=1,
+                scheduler_start_time=123.0,
+                timings=RequestTimings(),
+            )
+            responses = [
+                response
+                async for response, _ in backend.resolve(request, request_info)
+                if response is not None
+            ]
+        finally:
+            await backend.process_shutdown()
+
+        assert responses[-1].text == "before\u2028after"
