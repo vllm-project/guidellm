@@ -359,20 +359,34 @@ class InterProcessMessaging(Generic[SendMessageT, ReceiveMessageT], ABC):
         """
         Retrieve a message from receive buffer with optional timeout.
 
-        :param timeout: Maximum time to wait for a message
+        :param timeout: Maximum time to wait for a message, if <=0 returns a
+            message that is already buffered and that no other get() is waiting
+            for, or raises TimeoutError
         :return: Decoded message from the receive buffer
         """
         if self.buffer_receive_queue is None:
             raise RuntimeError(
                 "buffer receive queue is None; check start()/stop() calls"
             )
-        self._signal_receive_demand()
-        try:
-            return await asyncio.wait_for(
-                self.buffer_receive_queue.async_get(), timeout=timeout
-            )
-        finally:
-            self._receive_demand -= 1
+        if timeout is not None and timeout <= 0:
+            # This call does not wait for a message, so it must not count as demand:
+            # the receive thread would pull a message that no consumer is waiting for.
+            # While another get() waits, a buffered message is meant for that get()
+            if self._receive_demand == 0:
+                with contextlib.suppress(culsans.QueueEmpty):
+                    return self.buffer_receive_queue.get_nowait()
+            # Let other tasks run: a loop that polls without getting a message would
+            # otherwise block the event loop and could not be cancelled
+            await asyncio.sleep(0)
+            raise TimeoutError
+        async with asyncio.timeout(timeout):
+            # Count demand inside the timeout block, so that the count drops right
+            # after the message is taken and not only after the block has exited
+            self._signal_receive_demand()
+            try:
+                return await self.buffer_receive_queue.async_get()
+            finally:
+                self._receive_demand -= 1
 
     def get_sync(self, timeout: float | None = None) -> ReceiveMessageT:
         """

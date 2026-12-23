@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import multiprocessing
 import queue
 import threading
@@ -18,7 +19,7 @@ from guidellm.utils.messaging import (
     ReceiveMessageT,
     SendMessageT,
 )
-from tests.unit.testing_utils import async_timeout
+from tests.unit.testing_utils import async_timeout, wait_until
 
 # Stop threads poll an empty queue several times before exiting; a short sleep
 # is not a reliable bound under CI load.
@@ -308,6 +309,170 @@ class TestInterProcessMessagingQueue:
         finally:
             await worker.stop()
             await instance.stop()
+
+    @pytest.fixture
+    def threadless_worker(self):
+        """
+        A worker with a receive buffer but no receive thread, so a test decides
+        when a message is buffered. No OS pipes or processes are created.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = InterProcessMessagingQueue(
+            worker_index=0, pending_queue=queue.Queue(), done_queue=queue.Queue()
+        )
+        worker.buffer_receive_queue = culsans.Queue(maxsize=1)
+        worker.receive_demand_event = threading.Event()
+        return worker
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_drops_demand_with_the_message(self, threadless_worker):
+        """
+        Demand must end in the event loop turn in which get() takes the message.
+        While it lasts longer, the receive thread can pull one more message that
+        no consumer waits for (https://github.com/vllm-project/guidellm/issues/1707).
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+        worker.buffer_receive_queue.put_nowait("message")
+
+        getter = asyncio.create_task(worker.get(timeout=2.0))
+        await wait_until(worker.buffer_receive_queue.empty)
+
+        assert worker._receive_demand == 0
+        assert await getter == "message"
+        assert worker._receive_demand == 0
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timeout", [0.0, -1.0])
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_without_wait_empty_buffer(self, threadless_worker, timeout):
+        """
+        With a timeout of 0 or less and nothing buffered, get() must raise
+        without asking the receive thread for a message it cannot wait for.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+
+        with pytest.raises(TimeoutError):
+            await worker.get(timeout=timeout)
+
+        assert worker._receive_demand == 0
+        assert not worker.receive_demand_event.is_set()
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timeout", [0.0, -1.0])
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_without_wait_buffered_message(self, threadless_worker, timeout):
+        """
+        With a timeout of 0 or less, get() must return a buffered message.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+        worker.buffer_receive_queue.put_nowait("message")
+
+        assert await worker.get(timeout=timeout) == "message"
+        assert worker._receive_demand == 0
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_without_wait_leaves_message_for_waiting_get(
+        self, threadless_worker
+    ):
+        """
+        With a timeout of 0, get() must not take a message that was buffered for
+        a get() that is still waiting.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+        waiting = asyncio.create_task(worker.get())
+        await wait_until(lambda: worker.buffer_receive_queue.getting == 1)
+
+        worker.buffer_receive_queue.put_nowait("message")
+        with pytest.raises(TimeoutError):
+            await worker.get(timeout=0)
+
+        assert await waiting == "message"
+        assert worker._receive_demand == 0
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_without_wait_lets_other_tasks_run(self, threadless_worker):
+        """
+        A loop that polls an empty buffer with a timeout of 0 must give other
+        tasks a turn on every poll, and must be cancellable. The loop is bounded
+        because nothing could stop it if get() did not yield.
+
+        ## WRITTEN BY AI ##
+        """
+        polls = 0
+
+        async def poll():
+            nonlocal polls
+            while polls < 100:
+                polls += 1
+                with contextlib.suppress(TimeoutError):
+                    await threadless_worker.get(timeout=0)
+
+        poller = asyncio.create_task(poll())
+        await wait_until(lambda: polls > 0)
+        assert polls == 1
+
+        poller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await poller
+        assert polls == 1
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("timeout", [0.0, -1.0])
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_without_wait_closed_buffer(self, threadless_worker, timeout):
+        """
+        With a timeout of 0 or less, get() must report a closed empty buffer as
+        closed, as it does with a positive timeout, and not as a timeout.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+        await worker.buffer_receive_queue.aclose()
+
+        with pytest.raises(culsans.QueueShutDown):
+            await worker.get(timeout=timeout)
+
+        assert worker._receive_demand == 0
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @async_timeout(10.0, hard_fail=True)
+    async def test_get_cancelled_as_message_arrives(self, threadless_worker):
+        """
+        A get() that is cancelled in the event loop turn in which its message
+        arrives must raise CancelledError and leave the message in the buffer.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = threadless_worker
+        getter = asyncio.create_task(worker.get(timeout=60.0))
+        await wait_until(lambda: worker.buffer_receive_queue.getting == 1)
+
+        worker.buffer_receive_queue.put_nowait("message")
+        getter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await getter
+
+        assert worker._receive_demand == 0
+        assert worker.buffer_receive_queue.get_nowait() == "message"
 
 
 class TestInterProcessMessagingManagerQueue:
