@@ -58,9 +58,13 @@ MODALITY_METRICS: Annotated[
     ],
     "audio": [
         ("tokens", "Tokens"),
-        ("samples", "Samples"),
+        ("samples", "Frames"),
         ("seconds", "Seconds"),
         ("bytes", "Bytes"),
+        ("ttfp_ms", "TTFP (ms)"),
+        ("rtf", "RTF"),
+        ("underrun_seconds", "Underrun (seconds)"),
+        ("continuity_ok_rate", "Continuity OK rate (0-1)"),
     ],
     "tool_call": [
         ("tokens", "Tokens"),
@@ -148,6 +152,12 @@ class GenerativeBenchmarkerCSV(GenerativeBenchmarkerOutput):
                         benchmark_headers,
                         benchmark_values,
                     )
+
+                self._add_audio_summary_metrics(
+                    benchmark,
+                    benchmark_headers,
+                    benchmark_values,
+                )
                 self._add_scheduler_info(benchmark, benchmark_headers, benchmark_values)
                 self._add_runtime_info(report, benchmark_headers, benchmark_values)
                 self._add_warnings(benchmark, benchmark_headers, benchmark_values)
@@ -467,12 +477,12 @@ class GenerativeBenchmarkerCSV(GenerativeBenchmarkerOutput):
         :param values: List of values to append to
         """
         timing_fields: list[tuple[str, Any]] = [
-            ("Start Time", benchmark.scheduler_metrics.start_time),
+            ("Start Time", benchmark.scheduler_metrics.schedule_start_time),
             ("Request Start Time", benchmark.scheduler_metrics.request_start_time),
             ("Measure Start Time", benchmark.scheduler_metrics.measure_start_time),
             ("Measure End Time", benchmark.scheduler_metrics.measure_end_time),
             ("Request End Time", benchmark.scheduler_metrics.request_end_time),
-            ("End Time", benchmark.scheduler_metrics.end_time),
+            ("End Time", benchmark.scheduler_metrics.schedule_end_time),
         ]
         for field_name, timestamp in timing_fields:
             self._add_field(
@@ -785,6 +795,71 @@ class GenerativeBenchmarkerCSV(GenerativeBenchmarkerOutput):
                     f"{modality.replace('_', ' ').title()} {display_name}",
                     io_type.capitalize(),
                 )
+
+    def _add_audio_summary_metrics(
+        self,
+        benchmark: GenerativeBenchmark,
+        headers: list[list[str]],
+        values: list[str | int | float],
+    ) -> None:
+        audio = benchmark.metrics.audio
+
+        successful_output_seconds = None
+        if audio.seconds is not None and audio.seconds.output is not None:
+            successful_output_seconds = audio.seconds.output.successful
+
+        generated_audio_s = (
+            successful_output_seconds.total_sum
+            if successful_output_seconds is not None
+            and successful_output_seconds.count > 0
+            else None
+        )
+        if all(
+            value is None
+            for value in (
+                generated_audio_s,
+                audio.audio_throughput,
+                audio.aggregate_rtf,
+            )
+        ):
+            return
+
+        self._add_field(
+            headers,
+            values,
+            "Audio Summary",
+            "Generated Output Audio",
+            generated_audio_s,
+            "Sec",
+        )
+        self._add_field(
+            headers,
+            values,
+            "Audio Summary",
+            "Measured Benchmark Duration",
+            benchmark.duration,
+            "Sec",
+        )
+
+        if audio.audio_throughput is not None:
+            self._add_field(
+                headers,
+                values,
+                "Audio Summary",
+                "Audio Throughput",
+                audio.audio_throughput,
+                "audio sec / wall sec",
+            )
+
+        if audio.aggregate_rtf is not None:
+            self._add_field(
+                headers,
+                values,
+                "Audio Summary",
+                "Aggregate RTF",
+                audio.aggregate_rtf,
+                "Ratio",
+            )
 
     def _has_distribution_data(self, dist_summary: StatusDistributionSummary) -> bool:
         """

@@ -13,6 +13,8 @@ from guidellm.data.preprocessors.encoders import MediaEncoder
 from guidellm.schemas.data.preprocessors import MediaEncoderArgs
 from guidellm.utils import audio as _audio_mod
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.fixture
 def sample_audio_tensor():
@@ -651,7 +653,7 @@ def test_pcm16_append_b64_chunks_invalid_decoder_sample_rate_raises(mock_decode)
 
 @pytest.mark.regression
 @pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
-def test_encode_audio_follows_redirects(httpx2_mock, status_code):
+def test_encode_audio_follows_redirects(respx_mock, status_code):
     """Decode the final audio payload after a relative redirect. ## WRITTEN BY AI ##"""
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as audio:
@@ -660,10 +662,10 @@ def test_encode_audio_follows_redirects(httpx2_mock, status_code):
         audio.setframerate(16000)
         audio.writeframes(b"\x00\x00" * 1600)
     url = "https://media.example/audio"
-    httpx2_mock.route(url=url).respond(
+    respx_mock.route(url=url).respond(
         status_code=status_code, headers={"Location": "/asset"}
     )
-    httpx2_mock.route(url="https://media.example/asset").respond(
+    respx_mock.route(url="https://media.example/asset").respond(
         content=buffer.getvalue()
     )
 
@@ -672,4 +674,185 @@ def test_encode_audio_follows_redirects(httpx2_mock, status_code):
     assert result["audio_samples"] == 1600
     assert result["audio_seconds"] == pytest.approx(0.1)
     assert result["format"] == "wav"
-    assert len(httpx2_mock.calls) == 2
+    assert len(respx_mock.calls) == 2
+
+
+def test_compute_audio_continuity_reports_playback_gap():
+    """Measure the largest playback deficit between packet arrivals.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    result = _audio_mod.compute_audio_continuity(
+        chunk_arrival_times_s=[0.0, 0.3],
+        chunk_bytes=[1600, 1600],
+        sample_rate=16000,
+    )
+
+    assert result.max_underrun_seconds == pytest.approx(0.25)
+    assert result.underrun_event_count == 1
+    assert result.is_continuous is False
+
+
+def test_compute_audio_continuity_handles_insufficient_or_invalid_layout():
+    """Treat fewer than two packets and invalid layouts as no measured gap.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    one_packet = _audio_mod.compute_audio_continuity(
+        chunk_arrival_times_s=[0.0],
+        chunk_bytes=[10],
+        sample_rate=16000,
+    )
+    mismatched = _audio_mod.compute_audio_continuity(
+        chunk_arrival_times_s=[0.0, 1.0],
+        chunk_bytes=[10],
+        sample_rate=16000,
+    )
+    invalid_rate = _audio_mod.compute_audio_continuity(
+        chunk_arrival_times_s=[0.0, 1.0],
+        chunk_bytes=[10, 10],
+        sample_rate=0,
+    )
+
+    assert one_packet.is_continuous is True
+    assert mismatched.is_continuous is True
+    assert invalid_rate.is_continuous is True
+    assert one_packet.max_underrun_seconds == 0
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    ("arrivals", "expected_underrun", "expected_events"),
+    [
+        ([0.0, 0.3, 0.6], 0.25, 2),
+        ([0.0, 0.3, 0.35], 0.25, 1),
+        ([0.0, 0.03, 0.04], 0.0, 0),
+    ],
+)
+def test_compute_audio_continuity_tracks_buffer_exhaustion(
+    arrivals, expected_underrun, expected_events
+):
+    """Count stalls only when buffered audio has run out.
+
+    :return: None.
+    """
+    result = _audio_mod.compute_audio_continuity(
+        chunk_arrival_times_s=arrivals,
+        chunk_bytes=[1600] * len(arrivals),
+        sample_rate=16000,
+    )
+
+    assert result.max_underrun_seconds == pytest.approx(expected_underrun)
+    assert result.underrun_event_count == expected_events
+    assert result.is_continuous is (expected_underrun <= 0.05)
+
+
+def test_synthesize_audio_is_repeatable_and_reports_sample_metadata():
+    """Generate deterministic per-row waveforms and canonical audio metadata.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    with patch.object(_audio_mod, "_encode_audio", return_value=b"encoded") as encode:
+        first = _audio_mod.synthesize_audio(
+            duration_seconds=0.2,
+            sample_rate=16000,
+            audio_format="WAV",
+            seed=81,
+            row_index=4,
+        )
+        _audio_mod.synthesize_audio(
+            duration_seconds=0.2,
+            sample_rate=16000,
+            audio_format="WAV",
+            seed=81,
+            row_index=4,
+        )
+        _audio_mod.synthesize_audio(
+            duration_seconds=0.2,
+            sample_rate=16000,
+            audio_format="WAV",
+            seed=81,
+            row_index=5,
+        )
+
+    first_samples = encode.call_args_list[0].kwargs["samples"].data
+    repeat_samples = encode.call_args_list[1].kwargs["samples"].data
+    next_samples = encode.call_args_list[2].kwargs["samples"].data
+    assert torch.equal(first_samples, repeat_samples)
+    assert not torch.equal(first_samples, next_samples)
+    assert first["type"] == "audio_file"
+    assert first["audio"] == b"encoded"
+    assert first["format"] == "wav"
+    assert first["mimetype"] == "audio/wav"
+    assert first["audio_samples"] == 3200
+    assert first["audio_seconds"] == pytest.approx(0.2)
+    assert first["audio_bytes"] == len(b"encoded")
+    assert first["file_name"] == "synthetic_audio_81_4.wav"
+
+
+def test_synthesize_audio_silence_is_zero_valued():
+    """Produce zero-valued samples for the silence content option.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    with patch.object(_audio_mod, "_encode_audio", return_value=b"encoded") as encode:
+        _audio_mod.synthesize_audio(
+            duration_seconds=0.1,
+            sample_rate=8000,
+            content="silence",
+        )
+
+    waveform = encode.call_args.kwargs["samples"].data
+    assert torch.count_nonzero(waveform).item() == 0
+
+
+def test_synthesize_audio_noise_is_seeded():
+    """Generate reproducible noise for the same seed and row index.
+
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    with patch.object(_audio_mod, "_encode_audio", return_value=b"encoded") as encode:
+        _audio_mod.synthesize_audio(
+            duration_seconds=0.1,
+            sample_rate=8000,
+            content="noise",
+            seed=45,
+            row_index=2,
+        )
+        _audio_mod.synthesize_audio(
+            duration_seconds=0.1,
+            sample_rate=8000,
+            content="noise",
+            seed=45,
+            row_index=2,
+        )
+
+    first = encode.call_args_list[0].kwargs["samples"].data
+    repeat = encode.call_args_list[1].kwargs["samples"].data
+    assert torch.equal(first, repeat)
+    assert torch.count_nonzero(first).item() > 0
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"duration_seconds": 0}, "duration_seconds must be positive"),
+        ({"duration_seconds": 1, "sample_rate": 0}, "sample_rate must be positive"),
+        ({"duration_seconds": 1, "content": "chirp"}, "Unsupported synthetic audio"),
+    ],
+)
+def test_synthesize_audio_rejects_invalid_configuration(arguments, message):
+    """Reject invalid duration, sample rate, and waveform content.
+
+    :param arguments: Synthetic-audio options being validated.
+    :param message: Expected error text.
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    with pytest.raises(ValueError, match=message):
+        _audio_mod.synthesize_audio(**arguments)

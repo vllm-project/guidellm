@@ -88,6 +88,102 @@ def _render_latency_table_headers() -> str:
     return " ".join(str(header) for header in captured["headers"])  # type: ignore[union-attr]
 
 
+def test_audio_tables_include_audio_quality_distributions(monkeypatch):
+    """Wire audio latency and continuity summaries into the console output.
+
+    :param monkeypatch: Pytest monkeypatch fixture for capturing table settings.
+    :return: None.
+    ## WRITTEN BY AI ##
+    """
+    output = GenerativeBenchmarkerConsole()
+    calls: list[dict[str, object]] = []
+
+    def capture_table(**kwargs: object) -> None:
+        """Capture one modality table's configuration."""
+        calls.append(kwargs)
+
+    monkeypatch.setattr(output, "_print_modality_table", capture_table)
+    output.print_audio_table(SimpleNamespace(benchmarks=[]))
+
+    assert len(calls) == 2
+    assert calls[0]["modality"] == "audio"
+    assert calls[0]["metric_groups"] == [
+        ("tokens", "Tokens"),
+        ("samples", "Frames"),
+        ("seconds", "Seconds"),
+        ("bytes", "Bytes"),
+    ]
+    assert calls[1]["modality"] == "audio"
+    assert calls[1]["metric_groups"] == [
+        ("ttfp_ms", "Audio TTFP"),
+        ("rtf", "Audio RTF"),
+        ("underrun_seconds", "Audio Underrun"),
+        ("continuity_ok_rate", "Continuity OK"),
+    ]
+    assert calls[1]["output_statistics"]["continuity_ok_rate"] == (
+        "Rate 0-1",
+        ("mean",),
+    )
+
+
+@pytest.mark.regression
+def test_audio_summary_table_includes_aggregate_fields_and_preserves_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Check summary fields and the Frames display label in Console output.
+
+    :param monkeypatch: Fixture for capturing Console table calls.
+    :return: None.
+    :raises AssertionError: If labels or displayed summary values differ.
+    ## WRITTEN BY AI ##
+    """
+    frames = StatusDistributionSummary.from_values([2400], [], [])
+    seconds = StatusDistributionSummary.from_values([0.1], [], [])
+    audio = SimpleNamespace(
+        samples=SimpleNamespace(output=frames),
+        seconds=SimpleNamespace(output=seconds),
+        audio_throughput=0.9,
+        aggregate_rtf=7 / 6,
+    )
+    benchmark = SimpleNamespace(
+        metrics=SimpleNamespace(audio=audio),
+        duration=10.0,
+        config=SimpleNamespace(strategy="concurrent@1"),
+    )
+    report = SimpleNamespace(benchmarks=[benchmark])
+    output = GenerativeBenchmarkerConsole()
+    modality_calls: list[dict[str, object]] = []
+    summary_tables: list[tuple[list[list[str]], list[list[str]], str | None]] = []
+
+    monkeypatch.setattr(
+        output,
+        "_print_modality_table",
+        lambda **kwargs: modality_calls.append(kwargs),
+    )
+    monkeypatch.setattr(output.console, "print", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        output.console,
+        "print_table",
+        lambda headers, values, title=None: summary_tables.append(
+            (headers, values, title)
+        ),
+    )
+    output.print_audio_table(report)
+
+    assert modality_calls[0]["report"] is report
+    assert modality_calls[0]["metric_groups"][1] == ("samples", "Frames")
+    assert report.benchmarks[0].metrics.audio.samples.output.successful.mean == 2400
+    assert len(summary_tables) == 1
+
+    headers, values, title = summary_tables[0]
+    assert title == "Audio Benchmark Summary"
+    assert ["Audio summary", "Audio throughput", "audio s / wall s"] in headers
+    assert ["Audio summary", "Aggregate RTF", "Ratio"] in headers
+    flattened_values = [value for row in values for value in row]
+    assert "0.900" in flattened_values
+    assert "1.167" in flattened_values
+
+
 class TestRequestLatencyTable:
     """
     Verify which metrics the final console latency table exposes.

@@ -14,7 +14,7 @@ vllm serve Qwen/Qwen3-VL-2B-Instruct
 Next, either on the same instance or another machine that can reach your server (recommended), install GuideLLM with vision support:
 
 ```bash
-pip install guidellm[vision,recommended]
+pip install 'guidellm[vision,recommended]'
 ```
 
 The examples use [`ngqtrung/IMAVB`](https://huggingface.co/datasets/ngqtrung/IMAVB), which hosts individual MP4 files alongside its annotations. Use the `standard_vision` split for visual questions.

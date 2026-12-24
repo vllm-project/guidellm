@@ -462,7 +462,7 @@ class OverSaturationConstraint(Constraint):
             (does not record concurrent/TTFT samples).
         :return: Action indicating whether to continue or stop operations.
         """
-        duration = time.time() - state.start_time
+        duration = time.time() - state.start_scheduling_time
 
         if request_info is not None and request_info.status == "in_progress":
             concurrent_requests = state.processing_requests

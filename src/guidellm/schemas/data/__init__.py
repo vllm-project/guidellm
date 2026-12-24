@@ -15,6 +15,7 @@ from guidellm.schemas.data.deserializers import (
     MinimalTraceFormatArgs,
     MooncakeTraceFormatArgs,
     OTELTraceFormatArgs,
+    SyntheticAudioDataArgs,
     SyntheticImageDataArgs,
     SyntheticTextDataArgs,
     SyntheticTextPrefixBucketConfig,
@@ -47,6 +48,7 @@ from guidellm.schemas.data.preprocessors import (
     ToolCallingMessageExtractorArgs,
     TurnPivotArgs,
 )
+from guidellm.schemas.data.protocols import InfiniteDataset
 from guidellm.schemas.data.tokenizers import HuggingFaceTokenizerArgs
 
 __all__ = [
@@ -70,6 +72,7 @@ __all__ = [
     "InMemoryDictDataArgs",
     "InMemoryDictListDataArgs",
     "InMemoryItemListDataArgs",
+    "InfiniteDataset",
     "MediaEncoderArgs",
     "MinimalTraceFormatArgs",
     "MooncakeTraceFormatArgs",
@@ -77,6 +80,7 @@ __all__ = [
     "PadPreprocessStrategyArgs",
     "PreprocessStrategyArgs",
     "PromptTooShortError",
+    "SyntheticAudioDataArgs",
     "SyntheticImageDataArgs",
     "SyntheticTextDataArgs",
     "SyntheticTextPrefixBucketConfig",

@@ -14,7 +14,7 @@ vllm serve Qwen/Qwen3-VL-2B-Instruct
 Next, either on the same instance or another machine that can reach your server (recommended), install GuideLLM with vision support:
 
 ```bash
-pip install guidellm[vision,recommended]
+pip install 'guidellm[vision,recommended]'
 ```
 
 Finally, ensure you have a dataset with supported image files for benchmarking. GuideLLM can handle image data from Hugging Face datasets, local files, URLs, etc. For the examples below, we’ll use the `lmms-lab/MMBench_EN` dataset.

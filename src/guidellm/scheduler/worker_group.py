@@ -31,8 +31,6 @@ from guidellm.scheduler.dag import DAGExecutionState
 from guidellm.scheduler.loop_lag import LoopLagHistograms
 from guidellm.scheduler.schemas import (
     BackendInterface,
-    ConversationT,
-    DatasetIterT,
     RequestT,
     ResponseT,
     SchedulerState,
@@ -40,7 +38,7 @@ from guidellm.scheduler.schemas import (
 )
 from guidellm.scheduler.strategies import SchedulingStrategy
 from guidellm.scheduler.worker import WorkerProcess
-from guidellm.schemas import RequestInfo
+from guidellm.schemas import ConversationT, DatasetIterT, RequestInfo
 from guidellm.settings import settings
 from guidellm.utils.messaging import (
     InterProcessMessaging,
@@ -637,7 +635,7 @@ class WorkerGroupState(Generic[RequestT, ResponseT]):
         self._state: SchedulerState = SchedulerState(
             node_id=0,
             num_processes=len(processes),
-            start_time=start_time,
+            start_scheduling_time=start_time,
         )
         self._queued_request_ids: set[str] = set()
         self._pending_request_ids: set[str] = set()
@@ -850,7 +848,8 @@ class WorkerGroupState(Generic[RequestT, ResponseT]):
             if add_constraints is not None:
                 self.constraints.update(add_constraints)
 
-            self._state.end_time = time.time()  # Always update in case last update
+            # Always update in case this is the last scheduler update.
+            self._state.end_scheduling_time = time.time()
             if info is not None:
                 self._update_state_request_counts(info)
             if generation_delay is not None:

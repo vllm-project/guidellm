@@ -26,7 +26,7 @@ def _run_synchronous(
     :return: Tuple of (measure start, measure end, (start, end) of every request)
     """
     state = SchedulerState(
-        start_time=0.0,
+        start_scheduling_time=0.0,
         progress=SchedulerProgress(
             total_requests=total_requests, remaining_requests=total_requests
         ),
@@ -147,7 +147,7 @@ class TestTransientPhaseConfigRequestTransitions:
         """
         config = TransientPhaseConfig(mode="requests", value=2)
         state = SchedulerState(
-            start_time=0.0,
+            start_scheduling_time=0.0,
             processed_requests=3,
             progress=SchedulerProgress(total_requests=10, remaining_requests=7),
         )
@@ -217,3 +217,46 @@ class TestTransientPhaseConfigRequestTransitions:
         assert _count_measured(measure_start, measure_end, requests) == (
             expected_measured
         )
+
+
+class TestTransientPhaseConfigDurationTransitions:
+    @pytest.mark.regression
+    @pytest.mark.parametrize("mode", ["duration", "prefer_duration"])
+    @pytest.mark.parametrize("phase_size", [{"value": 10.0}, {"percent": 0.1}])
+    @pytest.mark.parametrize(
+        ("start_requests_time", "period", "expected_transition"),
+        [
+            (20.0, "start", 30.0),
+            (20.0, "end", 110.0),
+            (None, "start", 15.0),
+            (None, "end", 95.0),
+            (0.0, "start", 10.0),
+            (0.0, "end", 90.0),
+        ],
+    )
+    def test_compute_transition_uses_request_start_time(
+        self, mode, phase_size, start_requests_time, period, expected_transition
+    ):
+        """
+        Anchor duration phases to the first request, falling back to scheduler start.
+
+        Use distinct scheduler, first-request, and current-request timestamps so
+        neither scheduler startup overhead nor the current request sets the bounds.
+
+        ## WRITTEN BY AI ##
+        """
+        config = TransientPhaseConfig(mode=mode, **phase_size)
+        state = SchedulerState(
+            start_scheduling_time=5.0,
+            start_requests_time=start_requests_time,
+            progress=SchedulerProgress(total_duration=100.0),
+        )
+        info = RequestInfo(
+            status="completed",
+            timings=RequestTimings(request_start=40.0, request_end=45.0),
+        )
+
+        active, transition_time = config.compute_transition_time(info, state, period)
+
+        assert active is True
+        assert transition_time == expected_transition

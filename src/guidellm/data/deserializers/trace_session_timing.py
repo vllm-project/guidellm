@@ -1,8 +1,10 @@
-"""Rewrite trace conversation timestamps to clamp waits, pack sessions, and scale time.
+"""Rewrite trace conversation timestamps to clamp waits, pack sessions, scale time,
+and derive between-turn delays.
 
 Applied in the dataset path after each conversation graph is built. Wait and
 pack caps run in original trace seconds, then remaining
-``relative_timestamp`` values are multiplied by ``time_scale``.
+``relative_timestamp`` values are multiplied by ``time_scale``. Derived
+``requeue_delay`` values are computed from the final timeline.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from guidellm.data.schemas.conversation_graph_data import (
 
 __all__ = [
     "TraceSessionTiming",
+    "derive_requeue_delays",
     "graph_max_timestamp",
     "graph_min_timestamp",
     "shift_graph_timestamps",
@@ -307,6 +310,50 @@ def graph_max_timestamp(graph: ConversationGraphData) -> float:
         for timestamp in (_turn_timestamp(turn) for turn in graph.turns)
         if timestamp is not None
     )
+
+
+def derive_requeue_delays(
+    graph: ConversationGraphData,
+) -> ConversationGraphData:
+    """Derive parent delays from recorded gaps, preserving explicit delays.
+
+    :param graph: Conversation whose turns may receive derived delays
+    :return: The same graph, after any delay columns are written
+    """
+    turns_by_id = {turn.node_id: turn for turn in graph.turns}
+    gaps_by_parent: dict[str, float] = {}
+
+    for child in graph.turns:
+        child_timestamp = _turn_timestamp(child)
+        if not child.parents or child_timestamp is None:
+            continue
+
+        parent_ends = [
+            (parent, timestamp + _turn_duration(parent))
+            for ref in child.parents
+            if (parent := turns_by_id.get(ref.parent_node_id)) is not None
+            and (timestamp := _turn_timestamp(parent)) is not None
+        ]
+        if not parent_ends:
+            continue
+
+        gap = child_timestamp - max(end for _, end in parent_ends)
+        if gap <= 0.0:
+            continue
+
+        for parent, _ in parent_ends:
+            previous = gaps_by_parent.get(parent.node_id, gap)
+            gaps_by_parent[parent.node_id] = min(previous, gap)
+
+    for node_id, gap in gaps_by_parent.items():
+        parent = turns_by_id[node_id]
+        has_explicit_delay = "requeue_delay_column" in parent.columns or (
+            parent.settings is not None and parent.settings.requeue_delay is not None
+        )
+        if not has_explicit_delay:
+            parent.columns["requeue_delay_column"] = [gap]
+
+    return graph
 
 
 def _idle_gap_turn_start(

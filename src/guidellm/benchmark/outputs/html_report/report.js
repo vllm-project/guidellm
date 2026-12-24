@@ -2986,6 +2986,45 @@
         if (modalityHelp) title.appendChild(modalityHelp);
         card.appendChild(title);
 
+        if (
+          Array.isArray(section.summary_rows) &&
+          section.summary_rows.length > 0
+        ) {
+          var summaryHost = document.createElement("div");
+          summaryHost.className = "modality-metric";
+
+          var summaryHeading = document.createElement("h4");
+          summaryHeading.textContent = "Benchmark-level audio metrics";
+          summaryHost.appendChild(summaryHeading);
+
+          renderTableTo(
+            summaryHost,
+            [
+              "Run",
+              "Generated output audio [s]",
+              "Measured duration [s]",
+              "Audio throughput [audio s / wall s]",
+              "Aggregate RTF",
+            ],
+            section.summary_rows.map(function (row) {
+              return [
+                row.strategy || "",
+                row.generated_audio_s == null
+                  ? ""
+                  : fmt(row.generated_audio_s),
+                row.measurement_duration_s == null
+                  ? ""
+                  : fmt(row.measurement_duration_s),
+                row.audio_throughput == null
+                  ? ""
+                  : fmt(row.audio_throughput),
+                row.aggregate_rtf == null ? "" : fmt(row.aggregate_rtf),
+              ];
+            })
+          );
+          card.appendChild(summaryHost);
+        }
+
         (section.metrics || []).forEach(function (metric) {
           var block = document.createElement("div");
           block.className = "modality-metric";

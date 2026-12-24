@@ -18,11 +18,12 @@ The following arguments configure datasets and their processing:
 
 - Dataset source and type. Accepted types:
   - `synthetic_text` — generates synthetic prompts on the fly. Required field: `prompt_tokens`. Optional: `output_tokens`, `turns`, `prefix_tokens`, `prefix_count`, `prefix_buckets`, and distribution controls (`prompt_tokens_stdev`, `output_tokens_stdev`, etc.).
+  - `synthetic_audio` — generates encoded audio data. For details, see [Synthetic Audio Data](multimodal/synthetic_audio.md).
   - `huggingface` (alias `hf`) — loads from HuggingFace Hub or a local directory/file. Required field: `source` (dataset ID or path). Pass dataset loading arguments (for example `split`, `name`) via `load_kwargs`.
   - `json_file`, `csv_file`, `text_file`, `parquet_file`, `arrow_file`, `hdf5_file`, `tar_file` — loads from a local file. Required field: `path`.
   - `db_file` — loads rows from a database using `load_kwargs.sql`. Required field: `uri`, using a SQLAlchemy-style URI. GuideLLM currently supports only SQLite URIs, such as `sqlite:///prompts.db`.
   - `in_memory_dict`, `in_memory_dict_list`, `in_memory_item_list` — pass data directly as Python objects through the `data` field, typically from the API or a scenario file rather than the CLI. Use a dictionary of columns, a list of dictionaries, or a list of primitive values.
-  - `trace_synthetic`, `mooncake`, `weka`, `otel` — replay traces with `--profile kind=replay`. Required field: nested `source` pointing at another dataset kind, for example `source.kind=json_file,source.path=trace.jsonl` or `source.kind=huggingface,source.source=org/dataset`. Optional: `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`, `time_scale`, `copies`, and other format-specific options. See [Trace File Formats](./trace_replay.md).
+  - `trace_synthetic`, `mooncake`, `weka`, `otel` — replay traces with `--profile kind=replay`. Required field: nested `source` pointing at another dataset kind, for example `source.kind=json_file,source.path=trace.jsonl` or `source.kind=huggingface,source.source=org/dataset`. Optional: `timestamp_column`, `prompt_tokens_column`, `output_tokens_column`, `time_scale`, `calculate_requeue_delay`, `copies`, and other format-specific options. See [Trace File Formats](./trace_replay.md).
 
 For the `*_file` dataset kinds that take a local `path`, the path identifies one exact file. Glob characters in file or directory names are treated literally.
 
@@ -37,6 +38,8 @@ For SQLite databases, provide the query through `load_kwargs.sql`, for example `
 You can specify the data loader with `--data-loader` and a configuration string. The only current type is `pytorch`:
 
 - `--data-loader kind=pytorch,samples=1000,shuffle=true`
+
+`shuffle=true` shuffles the rows again for each benchmark in the run. The orders depend on `--seed`, so a repeat run with the same seed repeats them. Every `--data` source must be a file, Hugging Face or in-memory dataset. With a synthetic, trace or streaming source, GuideLLM exits with an error before the first benchmark. When you combine several sources, their rows are reordered together, so the pairing of rows doesn't change. With a positive `samples`, the rows are drawn from the shuffled dataset once, and every benchmark reads them in that order.
 
 The PyTorch loader accepts `num_workers`, but values other than the default of `1` are currently unsupported and produce a warning.
 
@@ -95,7 +98,9 @@ GuideLLM supports several types of datasets, each with its own advantages and us
 
 Synthetic datasets allow you to generate data on the fly with customizable parameters. This is useful for controlled experiments, stress testing, and simulating specific scenarios. For example, you might want to evaluate how a model handles long prompts or generates outputs with specific characteristics.
 
-GuideLLM supports both synthetic *text* — described below — and synthetic *visual* data (images and short videos) for benchmarking Vision-Language Models. See [Synthetic Visual Data](multimodal/synthetic_vision.md) for the `synthetic_image` and `synthetic_video` `--data` kinds, which can be combined with `synthetic_text` for multimodal prompts.
+<a id="synthetic-audio-data"></a>
+
+GuideLLM supports synthetic *text* — described below — and synthetic multimodal data. See [Synthetic Visual Data](multimodal/synthetic_vision.md) for `synthetic_image` and `synthetic_video`, and [Synthetic Audio Data](multimodal/synthetic_audio.md) for `synthetic_audio`. These sources can be combined with `synthetic_text` for multimodal prompts.
 
 #### Example Commands
 
@@ -200,7 +205,7 @@ GuideLLM supports various file formats for datasets, including text, CSV, JSON, 
 
   ```csv
   prompt,output_tokens_count,additional_column,additional_column2
-  Hello, how are you?,5,foo,bar
+  "Hello, how are you?",5,foo,bar
   What is your name?,3,baz,qux
   ```
 
@@ -264,11 +269,11 @@ GuideLLM supports various file formats for datasets, including text, CSV, JSON, 
   }
   ```
 
-- **Parquet files (`.parquet`)** Example: A binary columnar storage format for efficient data processing. For more information on the supported formats, see the Hugging Face dataset documentation linked in the [Notes](#notes) section.
+- **Parquet files (`.parquet`)** Example: A binary columnar storage format for efficient data processing. For more information on the supported formats, see the [Hugging Face datasets documentation](https://huggingface.co/docs/datasets/en/loading#local-and-remote-files).
 
-- **Arrow files (`.arrow`)** Example: A cross-language development platform for in-memory data. For more information on the supported formats, see the Hugging Face dataset documentation linked in the [Notes](#notes) section.
+- **Arrow files (`.arrow`)** Example: A cross-language development platform for in-memory data. For more information on the supported formats, see the [Hugging Face datasets documentation](https://huggingface.co/docs/datasets/en/loading#local-and-remote-files).
 
-- **HDF5 files (`.hdf5`)** Example: A hierarchical data format for storing large amounts of data. For more information on the supported formats, see the Hugging Face dataset documentation linked in the [Notes](#notes) section.
+- **HDF5 files (`.hdf5`)** Example: A hierarchical data format for storing large amounts of data. GuideLLM reads pandas-compatible HDF5 files using [`pandas.read_hdf`](https://pandas.pydata.org/docs/reference/api/pandas.read_hdf.html), which requires PyTables.
 
 #### Example Commands
 

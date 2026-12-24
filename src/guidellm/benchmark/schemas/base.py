@@ -117,7 +117,7 @@ class BenchmarkConfig(StandardBaseDict):
     )
     warnings: list[WarningRuleArgs] = Field(
         default_factory=default_warning_rules,
-        description="Post-benchmark warning checks and their thresholds",
+        description="Post-benchmark warning checks and their targets",
     )
     profile: dict[str, Any] = Field(
         description="Profile instance coordinating multi-strategy execution",

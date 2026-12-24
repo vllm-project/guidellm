@@ -56,7 +56,7 @@ Whether you're interested in understanding the system architecture, exploring su
 
   ______________________________________________________________________
 
-  Configure post-benchmark warnings from metric paths, thresholds, and notes on `--metrics`, in a scenario file, or in the environment.
+  Configure post-benchmark warnings from metric paths, operators, targets, and notes on `--metrics`, in a scenario file, or in the environment.
 
   [:octicons-arrow-right-24: Warnings Guide](warnings.md)
 
@@ -104,7 +104,7 @@ Whether you're interested in understanding the system architecture, exploring su
 
   ______________________________________________________________________
 
-  Set up benchmarks for multimodal models including text+image, video, and audio tasks.
+  Set up benchmarks for multimodal models including text+image, video, and audio input or output tasks.
 
   [:octicons-arrow-right-24: Multimodal Guide](multimodal/index.md)
 

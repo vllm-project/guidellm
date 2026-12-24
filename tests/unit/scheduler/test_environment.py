@@ -291,7 +291,7 @@ class TestNonDistributedEnvironment:
         mock_state = SchedulerState(
             node_id=0,
             num_processes=1,
-            start_time=time.time(),
+            start_scheduling_time=time.time(),
         )
 
         # Should not raise any errors and is a no-op

@@ -1,300 +1,35 @@
+---
+weight: 3
+---
+
 # Audio Benchmarking
 
-This guide demonstrates how to benchmark audio models for tasks like Automatic Speech Recognition (ASR) (`audio/transcriptions`), Translation (`audio/translations`), and Audio Chat (`chat/completions`).
+GuideLLM benchmarks audio input and generated audio through model-serving APIs. Choose a guide based on the direction of the audio in your workload. A conversational run can include both directions.
+
+| Task                                                                           | Guide                                     |
+| ------------------------------------------------------------------------------ | ----------------------------------------- |
+| Transcribe or translate recordings, or send audio to a conversational model    | [Audio Input](audio_input.md)             |
+| Generate speech, clone a voice, or receive audio in Chat responses             | [Audio Output](audio_output.md)           |
+| Understand input/output measurements, their availability, and report locations | [Audio Metrics](audio_metrics.md)         |
+| Exercise input and output audio without loading an inference model             | [Audio Mock Server](audio_mock_server.md) |
 
 ## Setup
 
-First, ensure you have a running inference server and model compatible with the desired audio APIs. GuideLLM supports any OpenAI-compatible server that can handle audio inputs through chat/completions, audio/transcriptions, or audio/translations endpoints. For the benchmarking examples below, we’ll use vLLM serving a Whisper model for transcription and translation tasks and Ultravox for chat. Here are sample commands to start each of these servers:
+Install audio support in the environment used to run GuideLLM:
 
 ```bash
-# Whisper ASR/Translation
-vllm serve openai/whisper-small
-
-# Ultravox Audio Chat
-vllm serve fixie-ai/ultravox-v0_5-llama-3_2-1b
+pip install 'guidellm[audio,recommended]'
 ```
 
-Next, either on the same instance or another machine that can reach your server (recommended), install GuideLLM with audio support:
+Start a model server that implements the selected endpoint and response mode, or use the [mock server](audio_mock_server.md#setup). The GuideLLM HTTP backend is `openai_http`; vLLM and vLLM-Omni are inference servers it can target. Model support for an endpoint does not establish support for every format or streaming mode.
 
-```bash
-pip install guidellm[audio,recommended]
-```
+## Choose an endpoint
 
-Finally, ensure you have a dataset with supported audio files for benchmarking. GuideLLM can handle audio data from Hugging Face datasets, local files, URLs, etc. For the examples below, we’ll use the `openslr/librispeech_asr` dataset.
+| Endpoint                   | Audio direction                       | Typical workload                                     |
+| -------------------------- | ------------------------------------- | ---------------------------------------------------- |
+| `/v1/audio/transcriptions` | Input                                 | Audio to transcription text                          |
+| `/v1/audio/translations`   | Input                                 | Audio to translated text                             |
+| `/v1/audio/speech`         | Output, with optional reference input | Text to speech and voice cloning                     |
+| `/v1/chat/completions`     | Input, output, or both                | Audio conversation and combined text/audio responses |
 
-## Processing Options
-
-All of the standard arguments for benchmarking apply to audio tasks as well, such as `--profile`, profile rate parameters, and `--constraint kind=max_requests,count=<n>`, among others. There are a few additional options that help control audio-specific data handling and request formatting.
-
-### Data Loading
-
-GuideLLM supports multiple methods for loading audio data. First, the overall data source must be deserializable by GuideLLM into a Hugging Face dataset. This includes local files, Hugging Face datasets, JSON files, etc.
-
-Next, the desired audio column within the deserializable data source must be supported by GuideLLM’s audio data decoder/encoder. Supported formats include:
-
-- Hugging Face Audio feature (preferred)
-- Local file paths (e.g., .wav, .mp3, .flac)
-- URLs pointing to audio files
-- Base64-encoded audio data
-- Numpy or PyTorch arrays with raw audio samples (one-dimensional mono or channel-first arrays)
-
-Raw floating-point arrays require a sample rate and are converted to float32 for encoding. For example, an audio item can be provided as `{"data": samples, "sample_rate": 16000}`, where `samples` has shape `(num_samples,)` for mono or `(num_channels, num_samples)` for multiple channels.
-
-### Data Column Mapping
-
-When specifying the dataset, generally, you will want to map the specific audio column to GuideLLM’s expected audio_column so it knows which data to process as audio. If nothing is specified, GuideLLM will attempt to auto-detect an audio column based on commonly used names such as audio, speech, wav, etc.
-
-To specify the mapping, use the `--data-column-mapper` argument with a JSON string that specifies an existing column name for audio_column. For example, if your dataset has an audio column named speech_data, you would use:
-
-```bash
---data-column-mapper '{"kind":"generative_column_mapper","column_mappings": {"audio_column": "speech_data"}}'
-```
-
-If you are combining multiple datasets (e.g., for prompts and audio), prepend the column name with the dataset index (starting at 0) or the dataset alias followed by a dot. For example, if the audio column is in the second dataset (index 1):
-
-```bash
---data-column-mapper '{"kind":"generative_column_mapper","column_mappings": {"1.audio_column": "speech_data"}}'
-```
-
-### Media Encoding and Request Options
-
-Audio data is encoded by the `encode_media` data preprocessor, which is part of the default data pipeline. Pass `audio_kwargs` to control how audio is preprocessed before it is included in requests. For example, to convert audio to 16 kHz WAV:
-
-```bash
-guidellm run \
-  --backend "kind=openai_http,target=http://localhost:8000,request_format=/v1/audio/transcriptions" \
-  --profile kind=synchronous \
-  --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
-  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"audio_column":"audio"}}' \
-  --data-preprocessor kind=encode_media,audio_kwargs.audio_format=wav,audio_kwargs.encode_sample_rate=16000
-```
-
-Or using JSON:
-
-```bash
---data-preprocessor '{"kind":"encode_media","audio_kwargs":{"audio_format":"wav","encode_sample_rate":16000}}'
-```
-
-Supported `audio_kwargs` include:
-
-- `sample_rate`: Sample rate of the input audio. Only required when it cannot be inferred, such as for raw NumPy or PyTorch arrays.
-- `encode_sample_rate`: Target sample rate for the encoded audio (default: `16000` Hz).
-- `audio_format`: Output format, for example `wav`, `mp3`, or `flac`. When omitted, the format is detected from the source codec and falls back to `wav`.
-- `bitrate`: Bitrate for lossy formats such as mp3 (default: `64k`).
-- `max_duration`: Truncate audio longer than this many seconds.
-- `mono`: Whether to convert audio to mono (default: `true`).
-- `file_name`: Optional file name to include in the output metadata, useful for endpoints that rely on filename extensions.
-
-> [!WARNING]\
-> Specifying any `--data-preprocessor` replaces the default preprocessors except for the column mapper. Include every preprocessor the run needs, for example `--data-preprocessor kind=encode_media,audio_kwargs.audio_format=wav`.
-
-Request body parameters and headers are configured on the backend `extras` field. For example, when using vLLM's translation endpoint, identify French as the input language:
-
-```bash
---backend '{"kind":"openai_http","target":"http://localhost:8000","request_format":"/v1/audio/translations","extras":{"body":{"language":"fr"}}}'
-```
-
-The `language` field describes the source audio. Whisper translation models produce English text. vLLM's separate `to_language` extension is supported only by some models; see the [vLLM Translations API](https://docs.vllm.ai/en/stable/serving/online_serving/speech_to_text/#translations-api) for model-specific options.
-
-`extras` supports the `body`, `content`, `headers`, `params`, and `files` fields; see [Structured Chat Content Payloads](../backends.md#structured-chat-content-payloads).
-
-To disable streaming responses (when the backend supports it), pass `stream=false` in the backend configuration:
-
-```bash
---backend kind=openai_http,target=http://localhost:8000,stream=false
-```
-
-## Expected Results
-
-GuideLLM captures comprehensive metrics across the entire request lifecycle, stored in `GenerativeRequestStats` and aggregated into `GenerativeMetrics`. Results are displayed in the console and saved to local files for further analysis.
-
-### Output Files
-
-- **`benchmarks.json`**: The complete hierarchical statistics object containing scheduler timings, request distributions, and detailed metric summaries for text and audio.
-- **`benchmarks.csv`**: A one-row-per-benchmark export of summary metrics and distributions, useful for comparing strategies and sharing results.
-- **`benchmarks.html`**: An optional visual report summarizing performance, written when `--output kind=html` is requested.
-
-### Captured Metrics
-
-In addition to standard performance metrics like Latency, Time to First Token (TTFT), and Inter-Token Latency (ITL), audio benchmarks track specific usage metrics across Input and Output:
-
-- **Audio Tokens**: Number of audio tokens processed (if supported by the model).
-- **Audio Samples**: Count of raw audio samples.
-- **Audio Seconds**: Total duration of audio content in seconds.
-- **Audio Bytes**: Size of the audio payload in bytes.
-- **Text Metrics**: Standard counts for Tokens, Words, and Characters are also tracked for transcriptions or chat responses.
-
-### Statistical Analysis
-
-For each metric above, GuideLLM calculates statistical distributions including:
-
-- **Values**: Mean, Median, P95, P99, Min, Max.
-- **Rates**: Throughput per second (e.g., `audio_seconds/sec`).
-- **Concurrency**: Measures of concurrent active processing.
-
-These use the `StatusDistributionSummary` structure to track Successful, Incomplete, and Errored requests separately.
-
-## Examples
-
-### 1. Audio Transcription (ASR)
-
-This benchmark tests Automatic Speech Recognition (ASR) models, such as Whisper, for converting audio to text. Use the Whisper vLLM serving command above or a similar model that supports the audio transcription endpoint. For this example, we use only the audio data from the LibriSpeech dataset; however, a prompt can also be provided if desired, as shown in the Audio Chat example.
-
-**Command:**
-
-```bash
-guidellm run \
-  --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/audio/transcriptions \
-  --profile kind=synchronous \
-  --constraint kind=max_requests,count=20 \
-  --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
-  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"audio_column":"audio"}}'
-```
-
-**Key Parameters**
-
-- `--backend`: Server URL and `request_format=/v1/audio/transcriptions` for ASR
-- `--profile kind=synchronous`: Run requests sequentially
-- `--constraint kind=max_requests,count=20`: Limits the benchmark to 20 total requests
-- `--data`: HuggingFace dataset with `load_kwargs` selecting the "clean" config and "test" split
-- `--data-column-mapper`: Maps the dataset's audio column to GuideLLM's `audio_column`
-
-The above command benchmarks the audio/transcriptions endpoint on the target server using audio from the LibriSpeech dataset for ASR. It will result in an output similar to the following:
-
-```bash
-✔ OpenAIHTTPBackend backend validated with model openai/whisper-small
-
-......
-......
-✔ Setup complete, starting benchmarks...
-
-......
-......
-
-ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 16000.0 | 16000.0 | 129722.1 | 141848.5 | 6.4  | 16.8  | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-
-......
-......
-
-✔ Benchmarking complete, generated 1 benchmark(s)
-…   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
-…   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-```
-
-### 2. Audio Translation
-
-This benchmark tests audio translation models like Whisper at converting audio in one language to text in another. Use the Whisper vLLM serving command above or a similar model that supports the audio translation endpoint. For this example, we use only the audio data from the LibriSpeech dataset; however, a prompt can also be provided if desired, as shown in the Audio Chat example.
-
-**Command:**
-
-```bash
-guidellm run \
-  --backend '{"kind":"openai_http","target":"http://localhost:8000","request_format":"/v1/audio/translations","extras":{"body":{"language":"fr"}}}' \
-  --profile kind=synchronous \
-  --constraint kind=max_requests,count=20 \
-  --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
-  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"audio_column":"audio"}}'
-```
-
-**Key Parameters:**
-
-- `--backend`: Server URL, translation endpoint, and target language via `extras.body`
-- `--profile kind=synchronous`: Sequential execution mode
-- `--constraint kind=max_requests,count=20`: Limits the test to 20 requests
-- `--data`: HuggingFace dataset with `load_kwargs` for the "clean" config and "test" split. See [`datasets.load_dataset`](https://huggingface.co/docs/datasets/v4.5.0/en/package_reference/loading_methods#datasets.load_dataset) for full list of valid options.
-- `--data-column-mapper`: Identifies the audio column for audio processing
-
-The above command benchmarks the audio/translations endpoint on the target server using audio from the LibriSpeech dataset and requesting translations to French. It will result in an output similar to the following:
-
-```bash
-✔ OpenAIHTTPBackend backend validated with model openai/whisper-small
-
-......
-......
-✔ Setup complete, starting benchmarks...
-
-......
-......
-
-ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7483.6 | 7563.5 | 16000.0 | 16000.0 | 133404.0 | 146385.0 | 6.4  | 16.8  | 74.5 | 75.2 | 52172.0 | 135692.0 | 603620.5 | 611706.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-
-......
-......
-
-✔ Benchmarking complete, generated 1 benchmark(s)
-…   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
-…   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-
-```
-
-### 3. Audio Chat Completions
-
-This benchmark tests models that can handle audio inputs in a conversational format, such as Ultravox. Use the Ultravox vLLM serving command above, or a similar model that supports audio formats in chat-completion pathways. In addition to the LibriSpeech dataset, the following example adds a synthetic dataset for text prompts. Replace the datasets and column mappings as needed for your use case.
-
-**Command:**
-
-```bash
-guidellm run \
-  --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/chat/completions \
-  --profile kind=synchronous \
-  --constraint kind=max_requests,count=20 \
-  --data kind=synthetic_text,prompt_tokens=256,output_tokens=128 \
-  --data '{"kind":"huggingface","source":"openslr/librispeech_asr","load_kwargs":{"name":"clean","split":"test"}}' \
-  --data-column-mapper '{"kind":"generative_column_mapper","column_mappings":{"audio_column":"1.audio","text_column":"0.prompt"}}'
-```
-
-**Key Parameters**
-
-- `--backend`: Server URL and chat completions endpoint for multimodal inputs
-- `--profile kind=synchronous`: Sequential execution
-- `--constraint kind=max_requests,count=20`: Limits to 20 requests
-- `--data`: Specified twice — first for synthetic prompts (`kind=synthetic_text`), second for real audio from `openslr/librispeech_asr` (`kind=huggingface` with `load_kwargs` for dataset config)
-- `--data-column-mapper`: Maps audio from dataset index 1 (`"1.audio"`, LibriSpeech) and text from dataset index 0 (`"0.prompt"`, synthetic prompts) into each request.
-
-The above command benchmarks the chat/completions endpoint on the target server using the prompt text from the synthetic dataset and audio from the LibriSpeech dataset. It will result in an output similar to the following:
-
-```bash
-✔ OpenAIHTTPBackend backend validated with model fixie-ai/ultravox-v0_5-llama-3_2-1b
-
-......
-......
-✔ Setup complete, starting benchmarks...
-
-......
-......
-
-ℹ Audio Metrics Statistics (Completed Requests)
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-| Benchmark   | Input Tokens                  |||| Input Samples                        |||| Input Seconds           |||| Input Bytes                           ||||
-| Strategy    | Per Request   || Per Second     || Per Request      || Per Second         || Per Request || Per Second || Per Request       || Per Second         ||
-|             | Mdn   | p95    | Mdn    | Mean   | Mdn     | p95     | Mdn      | Mean     | Mdn  | p95   | Mdn  | Mean | Mdn     | p95      | Mdn      | Mean     |
-|-------------|-------|--------|--------|--------|---------|---------|----------|----------|------|-------|------|------|---------|----------|----------|----------|
-| synchronous | 642.0 | 1688.0 | 7565.1 | 7329.1 | 16000.0 | 16000.0 | 129722.1 | 141848.5 | 6.4  | 16.8  | 75.3 | 72.9 | 52172.0 | 135692.0 | 610195.0 | 592749.4 |
-|=============|=======|========|========|========|=========|=========|==========|==========|======|=======|======|======|=========|==========|==========|==========|
-
-ℹ GuideLLM Request Metrics Statistics (Completed Requests)
-|=============|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|
-| Benchmark   | Request Latency (ms)          ||||| Output Tokens / Sec          ||||| Time to First Token (ms)      ||||| Time per Output Token (ms)    |||||
-| Strategy    | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 | Mdn   | Mean  | p50   | p90   | p95  | p99 |
-|-------------|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|-------|-------|-------|-------|------|-----|
-| synchronous | 125.4 | 130.2 | 125.4 | 145.1 | 150.2| 160.5| 45.2  | 44.8  | 45.2  | 42.1  | 41.5 | 40.2| 25.1  | 26.5  | 25.1  | 30.2  | 32.5 | 35.1| 22.1  | 22.3  | 22.1  | 23.7  | 24.1 | 24.8|
-|=============|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|=======|=======|=======|=======|======|=====|
-
-✔ Benchmarking complete, generated 1 benchmark(s)
-…   json    : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.json
-…   csv     : /Users/markkurtz/code/github/vllm-project/guidellm/benchmarks.csv
-```
+Audio measurements describe workload size and serving performance. They do not score transcription accuracy, intelligibility, speaker similarity, or perceptual quality. For the distinction between text token timing and audio timing, see [Audio Metrics](audio_metrics.md).

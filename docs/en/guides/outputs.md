@@ -33,6 +33,8 @@ By default, GuideLLM displays benchmark results and progress directly in the con
    3. **Request Latency Statistics**: Request latency, TTFT, TTFOT, ITL, and TPOT.
    4. **Server Throughput Statistics**: Concurrency, requests per second, token throughput, and SLO attainment or goodput when objectives are configured.
 
+See [Audio Metrics](multimodal/audio_metrics.md#finding-audio-results) for audio-specific console tables and saved report fields.
+
 ### Disabling Console Output
 
 To disable interactive progress updates, use `--disable-console-interactive` (alias `--disable-progress`):
@@ -94,7 +96,7 @@ guidellm run \
 
 ### Controlling Output File Size
 
-Long benchmark runs with thousands of requests can produce large JSON and YAML output files because, by default, every request's full data (prompt text, output text, tool calls) is retained. The `--metrics` option lets you limit how much request data is kept using reservoir sampling, while lightweight stats (latency, token counts, timing) are always preserved for every request.
+Long benchmark runs with thousands of requests can produce large JSON and YAML output files because, by default, every request's full data (prompt text, output text, tool calls, and generated audio in `output_media`) is retained. With a positive `sample_size`, the `--metrics` option limits exported request records using reservoir sampling. `sample_size=0` clears payloads while retaining lightweight request records. Aggregate metrics still use all collected request statistics.
 
 Use `sample_size` to set the maximum number of requests **per status group** (completed, errored, incomplete) that retain their full data:
 
@@ -120,7 +122,13 @@ The `--metrics` option also accepts `prefer_response_metrics` (default `true`), 
 
 ### Reloading Results
 
-JSON files can be reloaded into Python for further analysis using the `GenerativeBenchmarksReport` class. Below is a sample code snippet for reloading results:
+Use `guidellm export` to load a saved JSON or YAML report and generate new outputs. GuideLLM uses the format specified by a `.json`, `.yaml`, or `.yml` extension. For other filenames, it detects the format from the file contents.
+
+```bash
+guidellm export results/run1 --output kind=json,path=copy.json
+```
+
+To reload a report into Python for further analysis, use the `GenerativeBenchmarksReport` class.
 
 ```python
 from guidellm.benchmark import GenerativeBenchmarksReport

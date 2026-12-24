@@ -10,8 +10,8 @@ import contextlib
 import json
 from typing import Any
 
+import httpx2_respx
 import pytest
-import respx
 from pydantic import ValidationError
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -22,12 +22,14 @@ from guidellm.schemas import GenerationRequest, RequestInfo, RequestTimings
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
 from tests.unit.testing_utils import wait_until
 
+pytestmark = pytest.mark.respx(assert_all_called=True)
+
 
 @pytest.fixture(autouse=True)
 def _patch_pcm16_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Avoid torchcodec decode in unit tests; handler chunks audio in format()."""
     monkeypatch.setattr(
-        "guidellm.backends.openai.request_handlers.pcm16_append_b64_chunks",
+        "guidellm.backends.openai.request_handlers.realtime.pcm16_append_b64_chunks",
         lambda *a, **k: ["YWFhYQ=="],
     )
 
@@ -523,8 +525,10 @@ async def test_excessive_ignored_events_raises(
 
 
 @pytest.mark.asyncio
-async def test_available_models_parses_response(httpx2_mock: respx.Router) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(
+async def test_available_models_parses_response(
+    respx_mock: httpx2_respx.Router,
+) -> None:
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(
         json={"data": [{"id": "a"}, {"id": "b"}]}
     )
     be = _make_ws_backend(
@@ -538,9 +542,9 @@ async def test_available_models_parses_response(httpx2_mock: respx.Router) -> No
 
 @pytest.mark.asyncio
 async def test_resolve_raises_when_no_model_and_empty_catalog(
-    httpx2_mock: respx.Router,
+    respx_mock: httpx2_respx.Router,
 ) -> None:
-    httpx2_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
+    respx_mock.route(url="http://127.0.0.1:9/v1/models").respond(json={"data": []})
     be = _make_ws_backend(
         target="http://127.0.0.1:9",
         model="",
@@ -815,3 +819,65 @@ async def test_resolve_records_round_trip_timings_done_only() -> None:
     assert t.last_request_sent is not None
     assert t.token_received_count == 1
     assert t.token_received_sum > 0
+
+
+@pytest.mark.regression
+def test_info_and_json_dump_mask_target_credentials() -> None:
+    """A password in the target URL stays out of backend info and JSON dumps."""
+    target = "http://user:url-secret@127.0.0.1:8000"
+    be = _make_ws_backend(
+        target=target,
+        model="m",
+        validate_backend={
+            "url": "http://user:url-secret@127.0.0.1:8000/health",
+            "headers": {"X-Api-Key": "header-secret"},
+        },
+    )
+
+    dumped = be._args.model_dump(mode="json")
+    assert dumped["target"] == "http://user:**********@127.0.0.1:8000"
+    info = be.info
+    assert info["target"] == "http://user:**********@127.0.0.1:8000"
+    assert info["validate_backend"]["url"] == (
+        "http://user:**********@127.0.0.1:8000/health"
+    )
+    assert info["validate_backend"]["headers"] == {"X-Api-Key": "**********"}
+    for text in (json.dumps(dumped), json.dumps(info)):
+        assert "url-secret" not in text
+        assert "header-secret" not in text
+
+    assert be._args.target == target
+    assert be.validate_backend is not None
+    assert be.validate_backend["url"].startswith("http://user:url-secret@")
+    assert be.validate_backend["headers"] == {"X-Api-Key": "header-secret"}
+
+
+@pytest.mark.regression
+def test_info_and_json_dump_mask_probe_auth_cookies_and_param_forms() -> None:
+    """Probe auth, cookies and list/str params stay out of info and JSON dumps."""
+    be = _make_ws_backend(
+        target="user:url-secret@127.0.0.1:8000",
+        model="m",
+        validate_backend={
+            "url": "http://127.0.0.1:8000/health",
+            "params": [("api_key", "param-secret"), ("api_key", "param-secret-2")],
+            "auth": ("user", "auth-secret"),
+            "cookies": {"session": "cookie-secret"},
+        },
+    )
+
+    dumped = be._args.model_dump(mode="json")
+    info = be.info
+    assert dumped["target"] == "user:**********@127.0.0.1:8000"
+    assert info["target"] == "user:**********@127.0.0.1:8000"
+    for text in (json.dumps(dumped), json.dumps(info)):
+        for secret in ("url-secret", "param-secret", "auth-secret", "cookie-secret"):
+            assert secret not in text
+    assert info["validate_backend"]["params"] == [
+        ("api_key", "**********"),
+        ("api_key", "**********"),
+    ]
+
+    assert be.validate_backend is not None
+    assert be.validate_backend["auth"] == ("user", "auth-secret")
+    assert be.validate_backend["cookies"] == {"session": "cookie-secret"}

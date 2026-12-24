@@ -97,7 +97,7 @@ Common parsers: `hermes` (Qwen/Hermes), `llama3_json` (Llama 3.x), `mistral` (Mi
 
 ## Providing Tool Definitions
 
-Tool definitions are always provided through the data pipeline rather than as a global CLI flag. There are three ways to supply them:
+Tool definitions are always provided through the data pipeline rather than as a global CLI flag. There are four ways to supply them:
 
 **1. Synthetic data** -- set `tool_call_turns` (and optionally `tools`) in the data configuration:
 
@@ -209,13 +209,15 @@ guidellm run \
 
 - `required` (default) -- the model **must** produce a tool call. This gives the most predictable benchmarks and the fewest errors, since the server constrains the output to valid tool-call JSON. Use this when you don't want to rely on the model choosing to use tools. However, it may slow down the server due to forcing the server to choose low-probability options.
 - `auto` -- the model decides whether to call a tool. Useful for testing how often a model chooses to invoke tools, but increases the chance of missing tool calls (see `tool_call_missing_behavior`).
-- `none` -- tools are present in the request but the model cannot call them. This value is not set automatically by the pipeline (non-tool turns omit tools entirely); it is only useful when explicitly configured in the backend config alongside a global `tools` definition in extras.
+- `none` -- tools are present in the request but the model cannot call them. This value is not selected automatically for `client_tool_call` turns; configure it explicitly with `extras.body.tool_choice=none`. The handler merges `extras.body` before adding the tool definitions that synthetic and dataset tool-call turns already provide, so no global `tools` entry in `extras` is required. On a `client_tool_call` turn this guarantees a missing call, so see `tool_call_missing_behavior` below.
 
 Note that `required` vs `auto` can also result in different model behavior. For example, the Qwen models only show their pre-tool-call thinking with `auto`.
 
 **`tool_call_missing_behavior` implications:**
 
-This setting only matters when `tool_choice` is `auto` (or `required` and the server doesn't enforce it):
+This setting applies whenever a `client_tool_call` request produces no tool calls, regardless of the configured `tool_choice`.
+
+How each behavior handles a missing call:
 
 - `error_stop` (default) -- the current turn is marked as **errored** and all remaining turns are cancelled. Surfaces problems immediately. Best for validating that the model and server are correctly configured.
 - `ignore_stop` -- the current turn is marked as **cancelled** (incomplete) and all remaining turns are cancelled. The model's response is preserved in the output but the turn's status reflects that the expected tool call was not produced. Use this when a missing tool call means the conversation can't continue meaningfully but shouldn't be treated as an error.
@@ -244,7 +246,7 @@ Plain text turns are unaffected and continue to respect `output_tokens` / `ignor
 ## Edge Cases
 
 - **Single-turn tool calling** (`turns=1, tool_call_turns=1` or `tool_call_turns=[0]`) is supported. The conversation has one turn that expects a tool call and no plain text response.
-- **All-tool conversations** (e.g. `tool_call_turns=3` with `turns=3`, or `tool_call_turns=[0,1,2]`) are supported. Every turn is a tool-call turn and the model never produces a final plain text response. The `output` field in `benchmarks.json` will be `None` for every request; use the `tool_calls` field to inspect model output.
+- **All-tool conversations** (e.g. `tool_call_turns=3` with `turns=3`, or `tool_call_turns=[0,1,2]`) are supported. Every user turn is a tool-call turn, so there is no standard final user turn; the conversation ends after the last tool response injection. Each tool-call turn is still followed by a `tool_response_injection` request, which receives a normal text response from the server. In `benchmarks.json`, `output` is `None` for a `client_tool_call` request that returned only tool calls (use its `tool_calls` field to inspect the model output). `None` is not the result for every `client_tool_call` request: with `tool_choice=auto` and `tool_call_missing_behavior=ignore_continue`, a tool-call turn can return plain text instead of calling a tool, and `compile_stats` copies that recorded text to `output`. The interleaved `tool_response_injection` requests have populated `output` text.
 - **Non-contiguous tool turns** (e.g. `tool_call_turns=[0, 2]` with `turns=4`) are supported. Only the specified turns expect tool calls; other turns produce plain text.
 - **Tool definitions on non-tool turns** are not included in the request. The data pipeline only attaches `tools_column` to turns that expect a tool call, so non-tool turns are sent as plain chat completions without tools or `tool_choice`.
 - **Mixed datasets** where only some rows have a `tools_column` work correctly. Rows without tools are treated as plain text conversations; rows with tools follow the tool-call flow.

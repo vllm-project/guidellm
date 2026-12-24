@@ -11,7 +11,7 @@ for terminal display.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
@@ -21,12 +21,23 @@ from rich.text import Text
 
 from guidellm.benchmark.analysis import KneeDetectionConclusion
 from guidellm.benchmark.outputs.output import GenerativeBenchmarkerOutput
-from guidellm.benchmark.schemas import GenerativeBenchmarksReport
+from guidellm.benchmark.schemas import (
+    GenerativeBenchmarksReport,
+    GenerativeMetricsSummary,
+)
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
-from guidellm.schemas import DistributionSummary, StatusDistributionSummary
+from guidellm.schemas import (
+    DistributionMetric,
+    DistributionSummary,
+    FloatMetric,
+    Metric,
+    MetricFilter,
+    StatusDistributionSummary,
+)
 from guidellm.schemas.benchmark import BenchmarkOutputArgs
 from guidellm.utils.console import Colors, Console, StatusIcons
 from guidellm.utils.functions import safe_format_number, safe_format_timestamp
+from guidellm.utils.metrics import metric_key
 
 __all__ = [
     "GenerativeBenchmarkerConsole",
@@ -317,6 +328,8 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
         self.print_audio_table(report)
         self.print_tool_call_table(report)
         self.print_request_counts_table(report)
+        self.print_speculative_decoding_table(report)
+        self.print_speculative_positions_table(report)
         self.print_request_latency_table(report)
         self.print_server_throughput_table(report)
         self.print_slo_attainment_table(report)
@@ -536,7 +549,10 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
 
     def print_audio_table(self, report: GenerativeBenchmarksReport):
         """
-        Print audio-specific metrics table if any audio data exists.
+        Print audio usage and generation statistics for completed requests.
+
+        Usage metrics include per-request values and throughput. Generation
+        statistics show output distributions without throughput columns.
 
         :param report: The benchmark report containing audio metrics
         """
@@ -546,11 +562,35 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
             title="Audio Metrics Statistics (Completed Requests)",
             metric_groups=[
                 ("tokens", "Tokens"),
-                ("samples", "Samples"),
+                ("samples", "Frames"),
                 ("seconds", "Seconds"),
                 ("bytes", "Bytes"),
             ],
         )
+
+        distribution_types: tuple[StatTypesAlias, ...] = (
+            "median",
+            "mean",
+            "p95",
+        )
+        self._print_modality_table(
+            report=report,
+            modality="audio",
+            title="Audio Generation Statistics (Completed Requests)",
+            metric_groups=[
+                ("ttfp_ms", "Audio TTFP"),
+                ("rtf", "Audio RTF"),
+                ("underrun_seconds", "Audio Underrun"),
+                ("continuity_ok_rate", "Continuity OK"),
+            ],
+            output_statistics={
+                "ttfp_ms": ("ms", distribution_types),
+                "rtf": ("Ratio", distribution_types),
+                "underrun_seconds": ("Sec", distribution_types),
+                "continuity_ok_rate": ("Rate 0-1", ("mean",)),
+            },
+        )
+        self._print_audio_benchmark_summary(report)
 
     def print_tool_call_table(self, report: GenerativeBenchmarksReport):
         """
@@ -626,6 +666,168 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
             headers,
             values,
             title="Request Token Statistics (Completed Requests)",
+        )
+
+    @staticmethod
+    def _add_speculative_metric_columns(
+        columns: ConsoleTableColumnsCollection,
+        entries: Mapping[str, Metric | None],
+        family: str,
+        filters: Sequence[MetricFilter],
+        group: str,
+        units: str,
+        scale: float = 1.0,
+    ) -> None:
+        distribution = entries.get(
+            metric_key(f"speculative_decoding.{family}", filters)
+        )
+        pooled = entries.get(
+            metric_key(f"speculative_decoding.pooled_{family}", filters)
+        )
+        stats = (
+            distribution
+            if isinstance(distribution, DistributionMetric) and distribution.count
+            else None
+        )
+        for label, value in (
+            ("Pooled", pooled.value if isinstance(pooled, FloatMetric) else None),
+            ("Mean", stats.mean if stats is not None else None),
+            ("Mdn", stats.median if stats is not None else None),
+            ("p95", stats.percentiles.p95 if stats is not None else None),
+        ):
+            columns.add_value(
+                None if value is None else value * scale,
+                group=group,
+                name=units,
+                units=label,
+                precision=2,
+            )
+
+    def print_speculative_decoding_table(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        """
+        Print overall and phase speculative decoding metrics for completed requests.
+
+        :param report: The benchmark report containing optional speculative summaries
+        """
+        columns = ConsoleTableColumnsCollection()
+        for benchmark in report.benchmarks:
+            entries = benchmark.metrics.metric_entries
+            first_row = True
+            for phase, phase_value in (
+                ("Reasoning", "reasoning"),
+                ("Output", "content"),
+                ("Total", None),
+            ):
+                # Checking the acceptance length metric is sufficient to determine
+                # whether any speculative decoding metrics were collected
+                filters = (
+                    []
+                    if phase_value is None
+                    else [MetricFilter(key="generation_phase", value=phase_value)]
+                )
+                if not isinstance(
+                    entries.get(
+                        metric_key("speculative_decoding.acceptance_length", filters)
+                    ),
+                    DistributionMetric,
+                ):
+                    continue
+                columns.add_value(
+                    str(benchmark.config.strategy) if first_row else "",
+                    group="Benchmark",
+                    name="Strategy",
+                    type_="text",
+                )
+                columns.add_value(phase, group="Benchmark", name="Phase", type_="text")
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "acceptance_length",
+                    filters,
+                    "Acceptance Length",
+                    "tok/step",
+                )
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "acceptance_rate",
+                    filters,
+                    "Draft Acceptance Rate",
+                    "%",
+                )
+                first_row = False
+        if not columns:
+            return
+        headers, values = columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Speculative Decoding Summary (Completed Requests)",
+        )
+
+    def print_speculative_positions_table(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        """
+        Print overall cumulative and conditional acceptance by draft position.
+
+        :param report: The benchmark report containing optional speculative summaries
+        """
+        columns = ConsoleTableColumnsCollection()
+        for benchmark in report.benchmarks:
+            entries = benchmark.metrics.metric_entries
+            positions = sorted(
+                {
+                    int(item.value)
+                    for metric in entries.values()
+                    if isinstance(metric, DistributionMetric)
+                    and metric.name == "speculative_decoding.cumulative_acceptance"
+                    and len(metric.filters) == 1
+                    for item in metric.filters
+                    if item.key == "draft_position"
+                    and item.value.isascii()
+                    and item.value.isdecimal()
+                    and int(item.value) > 0
+                }
+            )
+            for index, position in enumerate(positions):
+                filters = [MetricFilter(key="draft_position", value=str(position))]
+                columns.add_value(
+                    str(benchmark.config.strategy) if index == 0 else "",
+                    group="Benchmark",
+                    name="Strategy",
+                    type_="text",
+                )
+                columns.add_value(position, group="Draft", name="Position", precision=0)
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "cumulative_acceptance",
+                    filters,
+                    "Cumulative Acceptance",
+                    "%",
+                    scale=100.0,
+                )
+                self._add_speculative_metric_columns(
+                    columns,
+                    entries,
+                    "conditional_acceptance",
+                    filters,
+                    "Conditional Acceptance",
+                    "%",
+                    scale=100.0,
+                )
+        if not columns:
+            return
+        headers, values = columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Speculative Acceptance by Draft Position (Completed Requests)",
         )
 
     def print_request_latency_table(self, report: GenerativeBenchmarksReport):
@@ -847,7 +1049,26 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
         modality: Literal["text", "image", "video", "audio", "tool_call"],
         title: str,
         metric_groups: list[tuple[str, str]],
+        *,
+        output_statistics: dict[str, tuple[str, tuple[StatTypesAlias, ...]]]
+        | None = None,
     ):
+        """
+        Print modality metrics using shared table renderer.
+
+        Metrics normally include input/output values and throughput. Metrics
+        configured in output_statistics show only output distributions, using
+        completed-request samples.
+
+        :param report: The benchmark report containing metric summaries
+        :param modality: Modality whose metrics are displayed
+        :param title: Table title
+        :param metric_groups: Ordered metric attribute names and display labels
+        :param output_statistics: Optional mapping from metric names to
+            (unit label, statistic types). These metrics omit input and
+            throughput columns and exclude missing completed-request samples.
+        :return: None.
+        """
         columns: dict[str, ConsoleTableColumnsCollection] = defaultdict(
             ConsoleTableColumnsCollection
         )
@@ -860,48 +1081,61 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
                 type_="text",
             )
 
-            modality_metrics = getattr(benchmark.metrics, modality)
+            modality_metrics = dict(benchmark.metrics)[modality]
+            metric_summaries = dict(modality_metrics)
 
             for metric_attr, display_name in metric_groups:
-                metric_obj = getattr(modality_metrics, metric_attr, None)
-                input_stats: StatusDistributionSummary | None = (
-                    getattr(metric_obj, "input", None) if metric_obj else None
+                metric_obj: GenerativeMetricsSummary | None = metric_summaries.get(
+                    metric_attr
                 )
-                columns[f"{metric_attr}.input"].add_stats(
-                    input_stats,
-                    group=f"Input {display_name}",
-                    name="Per Request",
-                )
-                input_per_second_stats: StatusDistributionSummary | None = (
-                    getattr(metric_obj, "input_per_second", None)
-                    if metric_obj
-                    else None
-                )
-                columns[f"{metric_attr}.input"].add_stats(
-                    input_per_second_stats,
-                    group=f"Input {display_name}",
-                    name="Per Second",
-                    types=("median", "mean"),
-                )
-                output_stats: StatusDistributionSummary | None = (
-                    getattr(metric_obj, "output", None) if metric_obj else None
-                )
-                columns[f"{metric_attr}.output"].add_stats(
-                    output_stats,
-                    group=f"Output {display_name}",
-                    name="Per Request",
-                )
-                output_per_second_stats: StatusDistributionSummary | None = (
-                    getattr(metric_obj, "output_per_second", None)
-                    if metric_obj
-                    else None
-                )
-                columns[f"{metric_attr}.output"].add_stats(
-                    output_per_second_stats,
-                    group=f"Output {display_name}",
-                    name="Per Second",
-                    types=("median", "mean"),
-                )
+                output_stats = metric_obj.output if metric_obj is not None else None
+
+                if output_statistics and metric_attr in output_statistics:
+                    units, types = output_statistics[metric_attr]
+                    if output_stats is not None and output_stats.successful.count == 0:
+                        output_stats = None
+
+                    columns[f"{metric_attr}.output"].add_stats(
+                        output_stats,
+                        group=display_name,
+                        name=units,
+                        types=types,
+                    )
+                    continue
+
+                for direction, stats, per_second_stats in (
+                    (
+                        "input",
+                        metric_obj.input if metric_obj is not None else None,
+                        (
+                            metric_obj.input_per_second
+                            if metric_obj is not None
+                            else None
+                        ),
+                    ),
+                    (
+                        "output",
+                        output_stats,
+                        (
+                            metric_obj.output_per_second
+                            if metric_obj is not None
+                            else None
+                        ),
+                    ),
+                ):
+                    group = f"{direction.title()} {display_name}"
+                    metric_columns = columns[f"{metric_attr}.{direction}"]
+                    metric_columns.add_stats(
+                        stats,
+                        group=group,
+                        name="Per Request",
+                    )
+                    metric_columns.add_stats(
+                        per_second_stats,
+                        group=group,
+                        name="Per Second",
+                        types=("median", "mean"),
+                    )
 
         self._print_inp_out_tables(
             title=title,
@@ -910,6 +1144,84 @@ class GenerativeBenchmarkerConsole(GenerativeBenchmarkerOutput):
                 (columns[f"{metric_attr}.input"], columns[f"{metric_attr}.output"])
                 for metric_attr, _ in metric_groups
             ],
+        )
+
+    def _print_audio_benchmark_summary(
+        self, report: GenerativeBenchmarksReport
+    ) -> None:
+        summary_columns = ConsoleTableColumnsCollection()
+        has_audio_summary = False
+
+        for benchmark in report.benchmarks:
+            audio = benchmark.metrics.audio
+
+            successful_output_seconds = None
+            if audio.seconds is not None and audio.seconds.output is not None:
+                successful_output_seconds = audio.seconds.output.successful
+
+            generated_audio_s = (
+                successful_output_seconds.total_sum
+                if successful_output_seconds is not None
+                and successful_output_seconds.count > 0
+                else None
+            )
+            measured_duration_s = (
+                benchmark.duration if generated_audio_s is not None else None
+            )
+
+            has_audio_summary = has_audio_summary or any(
+                value is not None
+                for value in (
+                    generated_audio_s,
+                    audio.audio_throughput,
+                    audio.aggregate_rtf,
+                )
+            )
+
+            summary_columns.add_value(
+                str(benchmark.config.strategy),
+                group="Benchmark",
+                name="Strategy",
+                type_="text",
+            )
+            summary_columns.add_value(
+                generated_audio_s,
+                group="Audio summary",
+                name="Generated output audio",
+                units="Sec",
+                precision=3,
+            )
+            summary_columns.add_value(
+                measured_duration_s,
+                group="Audio summary",
+                name="Measured duration",
+                units="Sec",
+                precision=3,
+            )
+            summary_columns.add_value(
+                audio.audio_throughput,
+                group="Audio summary",
+                name="Audio throughput",
+                units="audio s / wall s",
+                precision=3,
+            )
+            summary_columns.add_value(
+                audio.aggregate_rtf,
+                group="Audio summary",
+                name="Aggregate RTF",
+                units="Ratio",
+                precision=3,
+            )
+
+        if not has_audio_summary:
+            return
+
+        headers, values = summary_columns.get_table_data()
+        self.console.print("\n")
+        self.console.print_table(
+            headers,
+            values,
+            title="Audio Benchmark Summary",
         )
 
     def _print_inp_out_tables(
