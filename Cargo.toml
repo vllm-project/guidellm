@@ -6,10 +6,14 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.0-dev.0"
+version = "1.0.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/vllm-project/guidellm"
+
+[workspace.metadata.guidellm]
+# `git rev-list --count` of the last release commit
+tag-rev-count = 1481
 
 [workspace.dependencies]
 # Some future dependencies we might want

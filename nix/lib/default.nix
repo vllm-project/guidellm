@@ -1,5 +1,8 @@
 { inputs, ... }:
 {
+  # Derive the package version from Cargo.toml and the commit count
+  packageVersion = import ./version.nix;
+
   # Return the default uv workspace
   defaultUvWorkspace = inputs.uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ../..; };
 

@@ -23,15 +23,11 @@ let
       pkgs.stdenv.cc.cc.lib
       pkgs.zlib
     ];
-  version =
-    let
-      # uv2nix can't read dynamic versions, so read it from Cargo.toml
-      cargoVersion = (pkgs.lib.importTOML ../../Cargo.toml).workspace.package.version;
-      # Convert to the PEP 440 spelling
-      pep440Version = builtins.replaceStrings [ "-dev." ] [ ".dev" ] cargoVersion;
-      parsedVersion = inputs.pyproject-nix.lib.pep440.parseVersion pep440Version;
-    in
-      builtins.deepSeq parsedVersion parsedVersion.str;
+  cargo = pkgs.lib.importTOML ../../Cargo.toml;
+  inherit (flake.lib.packageVersion {
+    inherit cargo;
+    revCount = flake.revCount or null;
+  }) version cargoVersion;
   pythonSet =
     (pkgs.callPackage inputs.pyproject-nix.build.packages {
       inherit python;
@@ -51,6 +47,12 @@ let
                 "out"
                 "dist"
               ];
+              # maturin reads the version from Cargo.toml, so write it there
+              postPatch = (old.postPatch or "") + ''
+                substituteInPlace Cargo.toml --replace-fail \
+                  'version = "${cargo.workspace.package.version}"' \
+                  'version = "${cargoVersion}"'
+              '';
               # Build an sdist alongside the wheel already requested by the build hook
               uvBuildFlags = (old.uvBuildFlags or [ ]) ++ [ "--sdist" ];
               nativeBuildInputs =
