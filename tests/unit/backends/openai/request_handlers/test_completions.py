@@ -790,6 +790,29 @@ class TestTextCompletionsRequestHandler:
 
     @pytest.mark.smoke
     @pytest.mark.parametrize(
+        ("finish_reason", "expected"), [("stop", True), ("length", False)]
+    )
+    def test_streaming_records_finish_reason(
+        self, valid_instances, finish_reason, expected
+    ):
+        """Only a finish_reason other than length sets the finish flag.
+
+        ### WRITTEN BY AI ###
+        """
+        instance = valid_instances
+        assert instance.finish_reason_received is False
+        instance.add_streaming_line(
+            'data: {"choices": [{"index": 0, "text": "Hi", "finish_reason": null}]}'
+        )
+        assert instance.finish_reason_received is False
+        instance.add_streaming_line(
+            'data: {"choices": [{"index": 0, "text": "", '
+            f'"finish_reason": "{finish_reason}"' + "}]}"
+        )
+        assert instance.finish_reason_received is expected
+
+    @pytest.mark.smoke
+    @pytest.mark.parametrize(
         ("usage", "text", "expected_input_tokens", "expected_output_tokens"),
         [
             (

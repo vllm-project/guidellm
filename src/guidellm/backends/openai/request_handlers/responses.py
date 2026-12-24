@@ -55,6 +55,8 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
         self.streaming_tool_call_arguments: dict[int, list[str]] = {}
         self.streaming_reasoning_texts: list[str] = []
         self._last_iteration_had_content: bool = False
+        # Set by ``response.completed``, the counterpart of a ``finish_reason``.
+        self.finish_reason_received: bool = False
 
     @property
     def last_iteration_had_content(self) -> bool:
@@ -691,6 +693,7 @@ class ResponsesRequestHandler(OpenAIRequestHandler):
             # with optional usage data. Returning None signals the streaming
             # loop in http.py to break out of the stream.
             resp = data.get("response") or {}
+            self.finish_reason_received = event_type == "response.completed"
             if event_type == "response.failed":
                 _check_streaming_error(resp)
             usage = resp.get("usage")
