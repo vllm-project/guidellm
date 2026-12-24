@@ -3,13 +3,6 @@ ARG BASE_IMAGE=quay.io/fedora/python-313-minimal:latest
 # Use a multi-stage build to create a lightweight production image
 FROM $BASE_IMAGE as builder
 
-# release: take the last version and add a post if build iteration
-# candidate: increment to next minor, add 'rc' with build iteration
-# nightly: increment to next minor, add 'a' with build iteration
-# alpha: increment to next minor, add 'a' with build iteration
-# dev: increment to next minor, add 'dev' with build iteration
-ARG GUIDELLM_BUILD_TYPE=dev
-
 # Extra dependencies to install
 # all: install all extras
 # recommended: install recommended extras
@@ -18,19 +11,14 @@ ARG GUIDELLM_BUILD_EXTRAS=all
 # Switch to root for installing packages
 USER root
 
-# Install uv in a temporary venv
-RUN /usr/bin/python3 -m venv /tmp/uv \
-    && /tmp/uv/bin/pip install --no-cache-dir -U uv \
-    && ln -s /tmp/uv/bin/uv /usr/local/bin/uv
-
-# Install build dependencies
+# Install Nix and enable flakes without nested sandboxing in the build container.
 RUN --mount=type=cache,sharing=locked,target=/var/cache/dnf \
-    dnf install -y git
+    dnf install -y nix \
+    && printf 'extra-experimental-features = nix-command flakes\nsandbox = false\n' >> /etc/nix/nix.conf
 
 # Set correct build type for versioning
 # Configure uv for building guidellm
-ENV GUIDELLM_BUILD_TYPE=$GUIDELLM_BUILD_TYPE \
-    VIRTUAL_ENV=/opt/app-root \
+ENV VIRTUAL_ENV=/opt/app-root \
     UV_PROJECT="/src" \
     UV_LINK_MODE="copy" \
     UV_NO_DEV="1" \
@@ -38,19 +26,15 @@ ENV GUIDELLM_BUILD_TYPE=$GUIDELLM_BUILD_TYPE \
     UV_FROZEN="1" \
     UV_CACHE_DIR="/tmp/uv_cache"
 
-# Sync initial environment
-RUN --mount=type=cache,target=$UV_CACHE_DIR \
-    --mount=type=bind,source=uv.lock,target=$UV_PROJECT/uv.lock,relabel=shared \
-    --mount=type=bind,source=pyproject.toml,target=$UV_PROJECT/pyproject.toml,relabel=shared \
-    uv sync --active --no-install-project --extra $GUIDELLM_BUILD_EXTRAS
-
 # Copy repository files
 # Do this as late as possible to leverage layer caching
 COPY / $UV_PROJECT
 
 # Install guidellm
 RUN --mount=type=cache,target=$UV_CACHE_DIR \
-    uv sync --active --extra $GUIDELLM_BUILD_EXTRAS
+    --mount=type=cache,target=/nix,sharing=locked \
+    nix develop --no-write-lock-file "path:$UV_PROJECT" --command \
+        uv sync --active --extra $GUIDELLM_BUILD_EXTRAS
 
 # Prod image
 FROM $BASE_IMAGE

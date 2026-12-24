@@ -1,0 +1,99 @@
+[workspace]
+members = [
+    "rust/connector",
+    "rust/core",
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/vllm-project/guidellm"
+
+[workspace.metadata.guidellm]
+# `git rev-list --count` of the last release commit
+tag-rev-count = 1481
+
+[workspace.dependencies]
+# Some future dependencies we might want
+# COMMAND LINE PARSING
+# clap = { version = "4.5.53", features = ["derive"] }
+# ERGONOMIC DATETIMES
+# chrono = "0.4.42"
+# SIMPLE PRETTY ERROR HANDLING
+# color-eyre = "0.6.5"
+# BENCHMARKING
+# criterion = "0.8.1"
+# SUPERPOWERED ITERATORS
+# itertools = "0.14.0"
+# PARALELL ITERATORS
+# rayon = "1.11.0"
+# SERIALISATION / DESERIALISATION
+# serde = { version = "*", features = ["derive"] }
+
+[workspace.lints.clippy]
+## Lints inspired by https://emschwartz.me/your-clippy-config-should-be-stricter/
+## and https://www.namtao.com/rust/
+# Major groups (allow later lint changes to override)
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+
+# Don't Panic - prevent panics from unwraps and unsafe slicing or indexing
+string_slice = "deny"
+indexing_slicing = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+exit = "deny"
+todo = "warn"
+unimplemented = "deny"
+unreachable = "deny"
+get_unwrap = "deny"
+unwrap_in_result = "deny"
+unchecked_time_subtraction = "deny"
+panic_in_result_fn = "deny"
+# arithmetic_side_effects = "deny" # Very overzealous
+
+# Don't Fail Silently - prevent dropped futures and swallowed errors
+let_underscore_future = "warn"
+let_underscore_must_use = "warn"
+unused_result_ok = "warn"
+map_err_ignore = "warn"
+assertions_on_result_states = "warn"
+
+# Don't Do Bad Async Stuff - prevent deadlocks and concurrency bugs
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+large_futures = "warn"
+
+# Don't Do Unsafe Things with Memory
+mem_forget = "warn"
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+unnecessary_safety_doc = "warn"
+unnecessary_safety_comment = "warn"
+
+# Don't Do Potentially Incorrect Things with Numbers
+float_cmp = "warn"
+float_cmp_const = "warn"
+lossy_float_literal = "warn"
+cast_sign_loss = "warn"
+invalid_upcast_comparisons = "warn"
+# Optional - these effectively force you to document numeric invariants
+# cast_possible_wrap = "warn"
+# cast_precision_loss = "warn"
+# cast_possible_truncation = "warn"
+
+# Don't Do Bad Things That are Easy to Avoid
+rc_mutex = "warn"
+debug_assert_with_mut_call = "warn"
+iter_not_returning_iterator = "warn"
+expl_impl_clone_on_copy = "warn"
+infallible_try_from = "warn"
+dbg_macro = "warn"
+
+# Don't `allow` Your Way Around These Lints - every suppression must be
+# a deliberate #[expect(..., reason = "…")] rather than a silent #[allow]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

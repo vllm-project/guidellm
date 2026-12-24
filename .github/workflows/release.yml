@@ -14,67 +14,33 @@ jobs:
     with:
       python: ${{ matrix.python }}
 
-  build-and-publish:
+  distributions:
+    uses: ./.github/workflows/distributions.yml
+    with:
+      expected-tag: ${{ github.ref_name }}
+
+  publish:
+    needs: [tests, distributions]
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.11"]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          fetch-depth: 0
-      - name: Setup Python with UV
-        uses: ./.github/actions/python-uv
+          pattern: dist-*
+          path: dist/
+          merge-multiple: true
+      - name: Publish wheels and sdist
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          python-version: ${{ matrix.python }}
-          sync-args: "--only-group env"
-      - name: Build the package
-        run: |
-          export GUIDELLM_BUILD_TYPE=release
-          uv run tox -e build
-      - name: Upload build artifacts
-        id: artifact-upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-artifacts
-          path: dist/*
-          compression-level: 6
-          if-no-files-found: error
-          retention-days: 90
-      - name: Log artifact location
-        run: |
-          echo "Artifacts uploaded to: ${{ steps.artifact-upload.outputs.artifact-url }}"
-      - name: Push wheel to PyPI
-        uses: neuralmagic/nm-actions/actions/publish-whl@1db28bd7b210523049e533d6f14ee3d4b2ff2b32 # v1.24.0
-        with:
-          username: ${{ secrets.PYPI_PUBLIC_USER }}
+          user: ${{ secrets.PYPI_PUBLIC_USER }}
           password: ${{ secrets.PYPI_PUBLIC_AUTH }}
-          whl: $(find dist -name '*.whl')
-      - name: Push tar.gz to PyPI
-        uses: neuralmagic/nm-actions/actions/publish-whl@1db28bd7b210523049e533d6f14ee3d4b2ff2b32 # v1.24.0
-        with:
-          username: ${{ secrets.PYPI_PUBLIC_USER }}
-          password: ${{ secrets.PYPI_PUBLIC_AUTH }}
-          whl: $(find dist -name '*.tar.gz')
-
-  extract-version:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.get-version.outputs.version }}
-    steps:
-      - name: Get version from tag
-        id: get-version
-        run: |
-          VERSION="${GITHUB_REF#refs/tags/}"
-          if [ -z "$VERSION" ]; then
-            echo "Error: Could not extract version from tag"
-            exit 1
-          fi
-          echo "version=${VERSION#v}" >> $GITHUB_OUTPUT
+          packages-dir: dist/
+          attestations: false
 
   docs-deploy:
-    needs: extract-version
+    needs: [publish, distributions]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -92,13 +58,13 @@ jobs:
         with:
           python-version: "3.15"
           tox-env: docs-build
-          tox-args: "mike deploy ${{ needs.extract-version.outputs.version }} stable --push --update-aliases"
+          tox-args: "mike deploy ${{ needs.distributions.outputs.version }} stable --push --update-aliases"
 
   build-and-push-container:
-    needs: extract-version
+    needs: [publish, distributions]
     permissions:
       packages: write
     uses: ./.github/workflows/build-multiarch-container.yml
     with:
       build-type: release
-      tag: ${{ needs.extract-version.outputs.version }}
+      tag: ${{ needs.distributions.outputs.version }}

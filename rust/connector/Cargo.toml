@@ -1,0 +1,18 @@
+[package]
+name = "guidellm-connector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "guidellm_connector"
+crate-type = ["cdylib"]
+
+[dependencies]
+guidellm-core = { path = "../core" }
+# Keep the stable ABI baseline aligned with requires-python in pyproject.toml.
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311"] }

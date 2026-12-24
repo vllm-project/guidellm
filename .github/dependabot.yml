@@ -10,3 +10,15 @@ updates:
     labels:
       - "dependencies"
       - "build"
+  - package-ecosystem: "nix"
+    directory: "/"
+    # Bundle all updates into a single PR
+    groups:
+      flake-inputs:
+        patterns:
+          - "*"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "dependencies"
+      - "nix"

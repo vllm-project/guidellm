@@ -17,8 +17,6 @@ jobs:
         with:
           python-version: ${{ inputs.python }}
           tox-env: lint-check,type-check,docs-build
-      # NOTE: pre-commit is installed as a part of run-tox
       - name: Verify pre-commit checks
         run: |
-          SKIP=ruff-format uv run pre-commit run --all-files
-        shell: bash
+          SKIP=ruff-format pre-commit run --all-files
