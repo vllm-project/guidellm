@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import glob
 import sqlite3
 from collections.abc import Callable
@@ -32,6 +33,38 @@ __all__ = [
 ]
 
 
+def _ensure_file_has_content(path: Path) -> None:
+    """
+    Raise a clear error when a local data file is empty or only whitespace.
+
+    Without this check an empty file fails deep inside the loaders with errors
+    that never mention the file, such as ``RuntimeError: coroutine raised
+    StopIteration`` for JSON or ``DatasetGenerationError`` for CSV, or loads as
+    zero rows and fails later in the benchmark.
+
+    The bytes are decoded as UTF-8 so Unicode whitespace such as U+00A0 and a
+    leading byte order mark also count as empty. An incremental decoder keeps a
+    character that is split across two chunks intact. Invalid bytes become
+    U+FFFD, which is not whitespace, so binary formats such as Parquet, Arrow
+    and tar always count as having content.
+
+    :param path: Literal path to the local data file.
+    :raises ValueError: If the file has no non-whitespace content.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8-sig")(errors="replace")
+    with path.open("rb") as file:
+        while chunk := file.read(64 * 1024):
+            if decoder.decode(chunk).strip():
+                return
+    if decoder.decode(b"", final=True).strip():
+        return
+
+    raise ValueError(
+        f"Dataset file {path} is empty or contains only whitespace, "
+        "so there are no requests to benchmark."
+    )
+
+
 def _load_file_dataset(loader: str, path: Path, **load_kwargs: Any) -> DatasetDictType:
     """
     Load one local file through a Hugging Face dataset loader.
@@ -42,7 +75,9 @@ def _load_file_dataset(loader: str, path: Path, **load_kwargs: Any) -> DatasetDi
     :param path: Literal path to the local data file.
     :param load_kwargs: Additional keyword arguments forwarded to ``load_dataset``.
     :return: The loaded dataset or dictionary of dataset splits.
+    :raises ValueError: If the file is empty or contains only whitespace.
     """
+    _ensure_file_has_content(path)
     return load_dataset(loader, data_files=glob.escape(str(path)), **load_kwargs)
 
 
@@ -66,6 +101,7 @@ class TextFileDatasetDeserializer(DatasetDeserializer):
                 f"expected str or Path to a local .txt or .text file, got {path}"
             )
 
+        _ensure_file_has_content(path)
         with path.open() as file:
             lines = file.readlines()
 

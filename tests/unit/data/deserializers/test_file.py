@@ -336,6 +336,71 @@ def test_file_deserializers_read_literal_paths(
     assert list(dataset["txt" if kind == "tar_file" else "text"]) == ["requested"]
 
 
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    ("kind", "suffix"),
+    [
+        ("text_file", ".txt"),
+        ("csv_file", ".csv"),
+        ("json_file", ".json"),
+        ("json_file", ".jsonl"),
+        ("parquet_file", ".parquet"),
+        ("arrow_file", ".arrow"),
+        ("tar_file", ".tar"),
+    ],
+)
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        " \n\n\t\n",
+        "\u00a0\n",
+        "\u3000\n",
+        "\ufeff\n",
+        " " * (64 * 1024 - 1) + "\u3000\n",
+    ],
+    ids=["empty", "ascii", "nbsp", "ideographic", "bom", "split-across-chunks"],
+)
+def test_file_deserializers_reject_empty_files(tmp_path, kind, suffix, content):
+    """Empty or whitespace-only files raise a clear error that names the file,
+    instead of an unrelated loader error such as ``StopIteration``. Unicode
+    whitespace, a lone byte order mark and a character split across two read
+    chunks count as empty too.
+
+    ## WRITTEN BY AI ##
+    """
+    file_path = tmp_path / f"empty{suffix}"
+    file_path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="empty or contains only whitespace") as error:
+        DatasetDeserializerFactory.deserialize(
+            FileDataArgs(kind=kind, path=file_path),
+            processor_factory=processor_factory,
+            random_seed=0,
+        )
+
+    assert str(file_path) in str(error.value)
+
+
+@pytest.mark.sanity
+def test_text_file_deserializer_content_after_whitespace_chunk(tmp_path):
+    """Content that starts after more than one read chunk of whitespace still loads.
+
+    ## WRITTEN BY AI ##
+    """
+    file_path = tmp_path / "padded.txt"
+    file_path.write_text(" " * 70_000 + "hello world\n")
+
+    dataset = DatasetDeserializerFactory.deserialize(
+        FileDataArgs(kind="text_file", path=file_path),
+        processor_factory=processor_factory,
+        random_seed=0,
+    )
+
+    assert len(dataset) == 1
+    assert dataset["text"][0].strip() == "hello world"
+
+
 ###################
 # Tests arrow file deserializer
 ###################
