@@ -45,6 +45,7 @@ from guidellm.schemas.data.preprocessors import (
     GenerativeColumnMapperArgs,
     MediaEncoderArgs,
     ToolCallingMessageExtractorArgs,
+    TrimTextPaddingArgs,
     TurnPivotArgs,
 )
 from guidellm.schemas.data.tokenizers import HuggingFaceTokenizerArgs
@@ -85,6 +86,7 @@ __all__ = [
     "ToolCallingMessageExtractorArgs",
     "TorchDataLoaderArgs",
     "TraceDataArgs",
+    "TrimTextPaddingArgs",
     "TurnPivotArgs",
     "WEKATraceFormatArgs",
     "parse_aspect_ratio",
