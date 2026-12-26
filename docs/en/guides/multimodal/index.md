@@ -19,6 +19,8 @@ pip install 'guidellm[vision]'  # Images and Video
 pip install 'guidellm[audio]'   # Audio
 ```
 
+Audio benchmarks also need [FFmpeg](https://ffmpeg.org/) on the machine that runs GuideLLM. The `audio` extra decodes and encodes audio with [TorchCodec](https://github.com/meta-pytorch/torchcodec#installing-torchcodec), which loads the FFmpeg shared libraries installed on your system, and `pip` doesn't install those. Install FFmpeg with your system's package manager, for example the `ffmpeg` package on Debian and Ubuntu, or with `conda install ffmpeg`.
+
 Ensure you have a running inference server and model compatible with the OpenAI API that supports the specific modality you intend to test. Refer to the individual guides below for instructions on benchmarking each modality.
 
 ## Available Guides

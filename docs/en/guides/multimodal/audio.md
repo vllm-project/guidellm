@@ -21,6 +21,8 @@ Install audio support in the environment used to run GuideLLM:
 pip install 'guidellm[audio,recommended]'
 ```
 
+Audio support also needs FFmpeg installed on the machine that runs GuideLLM. See the multimodal [prerequisites](index.md#prerequisites).
+
 Start a model server that implements the selected endpoint and response mode, or use the [mock server](audio_mock_server.md#setup). The GuideLLM HTTP backend is `openai_http`; vLLM and vLLM-Omni are inference servers it can target. Model support for an endpoint does not establish support for every format or streaming mode.
 
 ## Choose an endpoint
