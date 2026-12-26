@@ -31,7 +31,7 @@ In addition, you can specify additional arguments to the dataset loading with th
 
 - load_kwargs: Additional arguments to the dataset loading. For example, dataset splits can be specified with `--data '{"kind":"huggingface","source":"my/dataset","load_kwargs":{"split":"test"}}'`. Trace kinds accept `load_kwargs` the same way and forward them to the source loader.
 
-For SQLite databases, provide the query through `load_kwargs.sql`, for example `--data '{"kind":"db_file","uri":"sqlite:///prompts.db","load_kwargs":{"sql":"SELECT text FROM samples"}}'`.
+For SQLite databases, provide the query through `load_kwargs.sql`, for example `--data '{"kind":"db_file","uri":"sqlite:///prompts.db","load_kwargs":{"sql":"SELECT text FROM samples"}}'`. The query result is loaded into memory, so `cache_dir` and `keep_in_memory` in `load_kwargs` have no effect for `db_file`.
 
 ### Data Loader
 
