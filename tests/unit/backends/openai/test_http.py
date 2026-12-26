@@ -1256,6 +1256,13 @@ class TestCheckToolCallExpectations:
 @pytest.mark.parametrize(
     ("event_type", "error", "include_delta", "expect_error"),
     [
+        ("error", {"code": "server_error", "message": "Generation failed"}, True, True),
+        (
+            "error",
+            {"code": "server_error", "message": "Generation failed"},
+            False,
+            True,
+        ),
         (
             "response.failed",
             {"code": "server_error", "message": "Generation failed"},
@@ -1284,16 +1291,21 @@ async def test_resolve_responses_terminal_error(
     events = []
     if include_delta:
         events.append({"type": "response.output_text.delta", "delta": "Partial answer"})
-    events.append(
-        {
-            "type": event_type,
-            "response": {
-                "id": "resp-1",
-                "status": event_type.removeprefix("response."),
-                "error": error,
-            },
-        }
-    )
+    if event_type == "error":
+        events.append(
+            {"type": "error", "sequence_number": len(events), "param": None, **error}
+        )
+    else:
+        events.append(
+            {
+                "type": event_type,
+                "response": {
+                    "id": "resp-1",
+                    "status": event_type.removeprefix("response."),
+                    "error": error,
+                },
+            }
+        )
     respx_mock.route(url="http://test/v1/responses").respond(
         headers={"Content-Type": "text/event-stream"},
         content=_async_stream_chunks(
