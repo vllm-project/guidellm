@@ -654,6 +654,49 @@ class TestResponsesRequestHandler:
             instance.post_validation(compiled)
 
     @pytest.mark.regression
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_refusal_is_preserved_as_response_text(
+        self, valid_instances, generation_request, stream
+    ):
+        """Preserve refusal text and recognize its first visible streamed delta.
+
+        ## WRITTEN BY AI ##
+        """
+        handler = valid_instances
+        arguments = handler.format(generation_request)
+        if stream:
+            events = [
+                {"type": "response.refusal.delta", "delta": "I can"},
+                {"type": "response.refusal.delta", "delta": "not help."},
+            ]
+            counts = [
+                handler.add_streaming_line("data: " + json.dumps(event))
+                for event in events
+            ]
+            assert counts == [1, 1]
+            assert handler.last_iteration_had_content
+            response = handler.compile_streaming(generation_request, arguments)
+        else:
+            response = handler.compile_non_streaming(
+                generation_request,
+                arguments,
+                {
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [
+                                {"type": "refusal", "refusal": "I cannot help."}
+                            ],
+                        }
+                    ],
+                },
+            )
+
+        handler.post_validation(response)
+        assert response.text == "I cannot help."
+        assert response.output_metrics.text_words == 3
+
+    @pytest.mark.regression
     def test_non_streaming_tool_call_only_passes_validation(
         self, valid_instances, generation_request
     ):
