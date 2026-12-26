@@ -21,6 +21,7 @@ from sanic.request import Request
 from sanic.response import HTTPResponse, ResponseStream
 from transformers import AutoTokenizer
 
+from guidellm.mock_server.metrics import build_request_metrics
 from guidellm.mock_server.models import (
     CompletionChoice,
     CompletionsRequest,
@@ -130,9 +131,8 @@ class CompletionsHandler:
             raise NotImplementedError("Batch processing is not supported.")
 
         # TTFT delay
-        await asyncio.sleep(
-            sample_number(self.config.ttft_ms, self.config.ttft_ms_std) / 1000.0
-        )
+        ttft_ms = sample_number(self.config.ttft_ms, self.config.ttft_ms_std)
+        await asyncio.sleep(ttft_ms / 1000.0)
 
         # Token counts
         prompt_tokens = len(self.tokenizer.encode(req.prompt))
@@ -171,7 +171,17 @@ class CompletionsHandler:
             system_fingerprint=f"fp_{uuid.uuid4().hex[:10]}",
         )
 
-        return response.json(completion_response.model_dump())
+        payload = completion_response.model_dump()
+        metrics = build_request_metrics(
+            self.config,
+            completion_tokens_count,
+            ttft_ms,
+            itl_delay,
+            streamed_content=False,
+        )
+        if metrics is not None:
+            payload["metrics"] = metrics
+        return response.json(payload)
 
     async def _handle_stream(self, req: CompletionsRequest) -> HTTPResponse:
         """
@@ -190,9 +200,8 @@ class CompletionsHandler:
             completion_id = f"cmpl-{uuid.uuid4().hex[:29]}"
 
             # TTFT delay
-            await asyncio.sleep(
-                sample_number(self.config.ttft_ms, self.config.ttft_ms_std) / 1000.0
-            )
+            ttft_ms = sample_number(self.config.ttft_ms, self.config.ttft_ms_std)
+            await asyncio.sleep(ttft_ms / 1000.0)
 
             # Token counts
             prompt_tokens = len(
@@ -216,9 +225,11 @@ class CompletionsHandler:
                 times_generator(self.config.itl_ms, self.config.itl_ms_std)
             )
 
+            generation_time_ms = 0.0
             for index, token in enumerate(tokens):
                 if index > 0:
                     itl_delay = next(delays_iter)
+                    generation_time_ms += itl_delay
                     await asyncio.sleep(itl_delay / 1000.0)
 
                 chunk_data = {
@@ -266,6 +277,15 @@ class CompletionsHandler:
                         "total_tokens": prompt_tokens + completion_tokens_count,
                     },
                 }
+                metrics = build_request_metrics(
+                    self.config,
+                    completion_tokens_count,
+                    ttft_ms,
+                    generation_time_ms,
+                    streamed_content=True,
+                )
+                if metrics is not None:
+                    usage_chunk["metrics"] = metrics
                 await stream_response.write(f"data: {json.dumps(usage_chunk)}\n\n")
 
             # End stream
