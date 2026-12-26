@@ -18,6 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from datasets import Dataset
+from datasets.packaged_modules.sql import sql as hf_sql
 from pyarrow import ipc
 
 from guidellm.data.deserializers.deserializer import (
@@ -475,17 +476,27 @@ def test_db_file_deserializer_rejects_unsupported_uri_scheme():
         )
 
 
+@pytest.fixture
+def reused_connection_id(monkeypatch):
+    """Give every connection the same id in the ``datasets`` SQL cache key.
+
+    Python only sometimes reuses the id of a closed connection, so without this
+    the tests could pass even when loads share a cache.
+
+    ## WRITTEN BY AI ##
+    """
+    monkeypatch.setattr(hf_sql, "id", lambda _: 1, raising=False)
+
+
 @pytest.mark.regression
+@pytest.mark.usefixtures("reused_connection_id")
 def test_db_file_deserializer_same_query_on_different_databases(tmp_path):
     """The same query returns each database's own rows, not rows cached from
     another database.
 
-    Several databases are loaded because the wrong rows only appear when Python
-    gives a new connection the memory address of a closed one.
-
     ## WRITTEN BY AI ##
     """
-    for index in range(6):
+    for index in range(2):
         db_path = tmp_path / f"{index}.db"
         write_sqlite_db(db_path, [f"row {index}"])
 
@@ -493,13 +504,14 @@ def test_db_file_deserializer_same_query_on_different_databases(tmp_path):
 
 
 @pytest.mark.regression
+@pytest.mark.usefixtures("reused_connection_id")
 def test_db_file_deserializer_reads_updated_database(tmp_path):
     """Loading a database again after it changes returns the new rows.
 
     ## WRITTEN BY AI ##
     """
     db_path = tmp_path / "samples.db"
-    for index in range(6):
+    for index in range(2):
         write_sqlite_db(db_path, [f"row {index}"])
 
         assert load_sqlite_db(db_path)["text"] == [f"row {index}"]
