@@ -1140,6 +1140,66 @@ class TestMaxErrorRateConstraint:
         assert instance.current_index == original_index + 1  # Original is incremented
         assert constraint.current_index == original_index + 1  # Copy has incremented
 
+    @pytest.mark.sanity
+    def test_create_constraint_isolates_error_window_across_runs(self):
+        """
+        Give each derived constraint its own empty window across multi-run suites.
+
+        ## WRITTEN BY AI ##
+        """
+        initializer = MaxErrorRateConstraint(
+            args=MaxErrorRateConstraintArgs(rate=0.5, window=2)
+        )
+        run1 = initializer.create_constraint()
+        assert isinstance(run1, MaxErrorRateConstraint)
+
+        errored_info = RequestInfo(request_id="r1", status="errored")
+        run1(SchedulerState(processed_requests=1, errored_requests=1), errored_info)
+        action1 = run1(
+            SchedulerState(processed_requests=2, errored_requests=2),
+            RequestInfo(request_id="r2", status="errored"),
+        )
+        assert action1.request_queuing == "stop"
+
+        run2 = initializer.create_constraint()
+        assert isinstance(run2, MaxErrorRateConstraint)
+        assert initializer.error_window == []
+        assert run2.error_window == []
+        assert run2.error_window is not run1.error_window
+
+        action2 = run2(
+            SchedulerState(processed_requests=2, errored_requests=0),
+            RequestInfo(request_id="r3", status="completed"),
+        )
+        assert action2.request_queuing == "continue"
+        assert action2.metadata["error_count"] == 0
+        assert action2.metadata["current_error_rate"] == 0.0
+
+    @pytest.mark.sanity
+    def test_stop_time_propagated_to_progress(self):
+        """
+        Record the triggering request end time on SchedulerProgress on stop.
+
+        ## WRITTEN BY AI ##
+        """
+        constraint = MaxErrorRateConstraint(
+            args=MaxErrorRateConstraintArgs(rate=0.5, window=2)
+        ).create_constraint()
+        r1 = RequestInfo(request_id="p1", status="errored")
+        r1.timings.request_end = 10.0
+        constraint(SchedulerState(processed_requests=1, errored_requests=1), r1)
+
+        r2 = RequestInfo(request_id="p2", status="errored")
+        r2.timings.request_end = 42.0
+        action = constraint(
+            SchedulerState(processed_requests=2, errored_requests=2), r2
+        )
+
+        assert action.request_queuing == "stop"
+        assert action.metadata["stop_time"] == 42.0
+        assert action.progress is not None
+        assert action.progress.stop_time == 42.0
+
     @pytest.mark.smoke
     def test_factory_registration(self):
         """Test MaxErrorRateConstraint is properly registered.
