@@ -34,6 +34,48 @@ async def _stream_completion(max_tokens: int) -> list[str]:
     return recorder.lines
 
 
+@pytest.mark.regression
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("max_tokens", "stop", "expected"),
+    [(None, None, 4), (None, [], 4), (6, None, 6), (2, ["."], 2)],
+)
+async def test_completion_token_count(stream, max_tokens, stop, expected):
+    """
+    With no stop sequences, use the requested length when given and the
+    configured output length when the request has no token limit.
+
+    ## WRITTEN BY AI ##
+    """
+    handler = CompletionsHandler(
+        MockServerConfig(ttft_ms=0, itl_ms=0, output_tokens=4, output_tokens_std=0)
+    )
+    request = CompletionsRequest(
+        model="test-model",
+        prompt="Hello",
+        max_tokens=max_tokens,
+        stop=stop,
+        stream=stream,
+        stream_options={"include_usage": True} if stream else None,
+    )
+    if stream:
+        response = await handler._handle_stream(request)
+        recorder = _RecordingStream()
+        await response.streaming_fn(recorder)
+        assert recorder.lines[-1] == "data: [DONE]"
+        chunks = [
+            json.loads(line.removeprefix("data: ")) for line in recorder.lines[:-1]
+        ]
+        assert len(chunks) == expected + 2  # Token chunks, finish, and usage
+        usage = chunks[-1]["usage"]
+    else:
+        response = await handler._handle_non_stream(request)
+        usage = json.loads(response.body)["usage"]
+
+    assert usage["completion_tokens"] == expected
+
+
 class TestCompletionsHandlerStreaming:
     @pytest.mark.smoke
     @pytest.mark.regression
