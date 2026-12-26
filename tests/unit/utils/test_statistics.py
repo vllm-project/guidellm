@@ -178,16 +178,17 @@ class TestTPpf:
         The approximation it replaces is materially low at small samples.
 
         Pins the gap that motivates using this function for reported intervals:
-        ``approx_t_ppf`` is around 49% low at one degree of freedom and closes
+        ``approx_t_ppf`` is around 44% low at one degree of freedom and closes
         to a fraction of a percent by thirty.
 
         ## WRITTEN BY AI ##
         """
         exact = T_TABLE[(0.975, degrees_of_freedom)]
         approximate = approx_t_ppf(0.975, degrees_of_freedom)
+        accurate = t_ppf(0.975, degrees_of_freedom)
 
-        assert t_ppf(0.975, degrees_of_freedom) == pytest.approx(exact, abs=1e-6)
-        assert approximate < exact
+        assert accurate == pytest.approx(exact, abs=1e-6)
+        assert abs(accurate - exact) < abs(approximate - exact)
         assert abs(approximate - exact) / exact == pytest.approx(
             tolerance, abs=tolerance
         )
@@ -206,21 +207,59 @@ class TestApproxTPpf:
         assert math.isnan(approx_t_ppf(0.975, 0))
         assert math.isnan(approx_t_ppf(0.975, -1))
 
-    @pytest.mark.regression
-    def test_values_are_unchanged_by_the_move(self):
+    @pytest.mark.sanity
+    @pytest.mark.parametrize("probability", [0.9, 0.95, 0.975, 0.99, 0.995])
+    @pytest.mark.parametrize("degrees_of_freedom", [1, 2, 3, 5, 10, 30])
+    def test_is_symmetric_about_zero(self, probability: float, degrees_of_freedom: int):
         """
-        The approximation returns exactly what it did before relocation.
+        Lower and upper quantiles have equal magnitude, as for the t distribution.
 
-        Over-saturation detection is tuned against these values, so a change
-        here would alter when a benchmark stops.
+        The Cornish-Fisher terms are odd polynomials in the normal quantile, so
+        an even power in them makes the two tails disagree.
 
         ## WRITTEN BY AI ##
         """
-        assert approx_t_ppf(0.975, 1) == pytest.approx(6.479055276561087, abs=1e-12)
-        assert approx_t_ppf(0.975, 5) == pytest.approx(2.5209206582151387, abs=1e-12)
-        assert approx_t_ppf(0.975, 30) == pytest.approx(2.041898987326509, abs=1e-12)
-        assert approx_t_ppf(0.95, 10) == pytest.approx(1.8097534523414425, abs=1e-12)
-        assert approx_t_ppf(0.99, 3) == pytest.approx(3.9921373886852733, abs=1e-12)
+        assert approx_t_ppf(1.0 - probability, degrees_of_freedom) == pytest.approx(
+            -approx_t_ppf(probability, degrees_of_freedom), abs=1e-12
+        )
+
+    @pytest.mark.sanity
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [(key, value) for key, value in T_TABLE.items() if key[1] >= 10],
+    )
+    def test_within_half_a_percent_from_ten_degrees_of_freedom(
+        self, key: tuple[float, int], expected: float
+    ):
+        """
+        The documented accuracy holds against published quantiles in both tails.
+
+        ## WRITTEN BY AI ##
+        """
+        probability, degrees_of_freedom = key
+        assert approx_t_ppf(probability, degrees_of_freedom) == pytest.approx(
+            expected, rel=5e-3
+        )
+        assert approx_t_ppf(1.0 - probability, degrees_of_freedom) == pytest.approx(
+            -expected, rel=5e-3
+        )
+
+    @pytest.mark.regression
+    def test_values_are_pinned(self):
+        """
+        The approximation returns these exact values.
+
+        Over-saturation detection compares its margin of error against a fixed
+        threshold, so a change here alters when a benchmark stops and should be
+        deliberate.
+
+        ## WRITTEN BY AI ##
+        """
+        assert approx_t_ppf(0.975, 1) == pytest.approx(7.159012445241695, abs=1e-12)
+        assert approx_t_ppf(0.975, 5) == pytest.approx(2.548118944962363, abs=1e-12)
+        assert approx_t_ppf(0.975, 30) == pytest.approx(2.04265449529171, abs=1e-12)
+        assert approx_t_ppf(0.95, 10) == pytest.approx(1.8118837288036023, abs=1e-12)
+        assert approx_t_ppf(0.99, 3) == pytest.approx(4.206469782334574, abs=1e-12)
 
 
 class TestWilsonInterval:
