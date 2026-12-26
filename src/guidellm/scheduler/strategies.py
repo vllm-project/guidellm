@@ -441,7 +441,7 @@ class ConcurrentStrategy(SchedulingStrategy):
         current_index = self.next_request_index()
         start_time = await self.get_processes_start_time()
 
-        if current_index < self.streams and self.rampup_duration > 0:
+        if current_index <= self.streams and self.rampup_duration > 0:
             # linearly spread start times for first concurrent requests across rampup
             return start_time + self.rampup_duration * (current_index / self.streams)
 
