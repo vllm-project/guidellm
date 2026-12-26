@@ -9,6 +9,7 @@ import io
 import json
 import sqlite3
 import tarfile
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
@@ -406,24 +407,36 @@ def test_hdf5_file_deserializer_success(tmp_path):
 ###################
 
 
+def write_sqlite_db(path: Path, texts: list[str]):
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("DROP TABLE IF EXISTS samples")
+        connection.execute("CREATE TABLE samples (text TEXT)")
+        connection.executemany(
+            "INSERT INTO samples (text) VALUES (?)", [(text,) for text in texts]
+        )
+        connection.commit()
+
+
+def load_sqlite_db(path: Path, **load_kwargs) -> Dataset:
+    return DBFileDatasetDeserializer()(
+        config=DBFileDataArgs(
+            kind="db_file",
+            uri=f"sqlite:///{quote(path.as_posix(), safe='/')}",
+            load_kwargs={"sql": "SELECT text FROM samples", **load_kwargs},
+        ),
+        processor_factory=processor_factory(),
+        random_seed=1,
+    )
+
+
 @pytest.mark.sanity
 def test_db_file_deserializer_success(tmp_path):
     """DBFileDatasetDeserializer reads .db file into Dataset.
 
     ## WRITTEN BY AI ##
     """
-
-    def create_sqlite_db(path: Path):
-        conn = sqlite3.connect(path)
-        cur = conn.cursor()
-        cur.execute("CREATE TABLE samples (text TEXT)")
-        cur.execute("INSERT INTO samples (text) VALUES ('hello')")
-        cur.execute("INSERT INTO samples (text) VALUES ('world')")
-        conn.commit()
-        conn.close()
-
     db_path = tmp_path / "sample #1.db"
-    create_sqlite_db(db_path)
+    write_sqlite_db(db_path, ["hello", "world"])
     database_uri = f"sqlite:///{quote(db_path.as_posix(), safe='/')}"
 
     deserializer = DBFileDatasetDeserializer()
@@ -460,6 +473,53 @@ def test_db_file_deserializer_rejects_unsupported_uri_scheme():
             processor_factory=processor_factory(),
             random_seed=1,
         )
+
+
+@pytest.mark.regression
+def test_db_file_deserializer_same_query_on_different_databases(tmp_path):
+    """The same query returns each database's own rows, not rows cached from
+    another database.
+
+    Several databases are loaded because the wrong rows only appear when Python
+    gives a new connection the memory address of a closed one.
+
+    ## WRITTEN BY AI ##
+    """
+    for index in range(6):
+        db_path = tmp_path / f"{index}.db"
+        write_sqlite_db(db_path, [f"row {index}"])
+
+        assert load_sqlite_db(db_path)["text"] == [f"row {index}"]
+
+
+@pytest.mark.regression
+def test_db_file_deserializer_reads_updated_database(tmp_path):
+    """Loading a database again after it changes returns the new rows.
+
+    ## WRITTEN BY AI ##
+    """
+    db_path = tmp_path / "samples.db"
+    for index in range(6):
+        write_sqlite_db(db_path, [f"row {index}"])
+
+        assert load_sqlite_db(db_path)["text"] == [f"row {index}"]
+
+
+@pytest.mark.regression
+def test_db_file_deserializer_ignores_cache_load_kwargs(tmp_path):
+    """Cache settings in ``load_kwargs`` are accepted but do not keep a cache.
+
+    ## WRITTEN BY AI ##
+    """
+    db_path = tmp_path / "samples.db"
+    cache_dir = tmp_path / "cache"
+    write_sqlite_db(db_path, ["hello"])
+
+    dataset = load_sqlite_db(db_path, cache_dir=str(cache_dir), keep_in_memory=False)
+
+    assert dataset["text"] == ["hello"]
+    assert dataset.cache_files == []
+    assert not cache_dir.exists()
 
 
 ##################

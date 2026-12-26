@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.parse import unquote
 
@@ -205,8 +206,20 @@ class DBFileDatasetDeserializer(DatasetDeserializer):
             raise ValueError("SQLite database URI must include a path.")
         database_path = unquote(config.uri.path.removeprefix("/"))
 
-        with closing(sqlite3.connect(database_path)) as connection:
-            return Dataset.from_sql(con=connection, **config.load_kwargs)
+        # The datasets cache identifies a connection by its id(), which Python reuses
+        # after the connection is closed, so a later load with the same query could
+        # return rows from another database. Load into memory through a throwaway
+        # cache instead.
+        with (
+            closing(sqlite3.connect(database_path)) as connection,
+            TemporaryDirectory() as cache_dir,
+        ):
+            load_kwargs = {
+                **config.load_kwargs,
+                "cache_dir": cache_dir,
+                "keep_in_memory": True,
+            }
+            return Dataset.from_sql(con=connection, **load_kwargs)
 
 
 @DatasetDeserializerFactory.register("tar_file")
