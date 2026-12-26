@@ -310,7 +310,7 @@ class TestConcurrentStrategy:
     @pytest.mark.sanity
     @pytest.mark.asyncio
     async def test_next_request_time_ramps_initial_streams(self):
-        """Ramp positions are consumed before the final stream.
+        """Initial streams are spread linearly across the rampup window.
 
         ## WRITTEN BY AI ##
         """
@@ -321,7 +321,26 @@ class TestConcurrentStrategy:
         strategy.init_processes_start(1000.0)
 
         times = [await strategy.next_request_time(0) for _ in range(6)]
-        assert times == [1002.0, 1004.0, 1006.0, 1000.0, 1000.0, 1000.0]
+        assert times == [1002.0, 1004.0, 1006.0, 1008.0, 1000.0, 1000.0]
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    async def test_next_request_time_rampup_includes_last_stream(self):
+        """The last initial stream starts at the end of rampup, not at t=0.
+
+        Request indices are 1-based, so gating rampup on
+        ``current_index < streams`` left the final stream unstaggered.
+
+        ## WRITTEN BY AI ##
+        """
+        strategy = ConcurrentStrategy(streams=2, rampup_duration=10.0)
+        strategy.init_processes_timings(
+            worker_count=1, max_concurrency=2, mp_context=get_context()
+        )
+        strategy.init_processes_start(1000.0)
+
+        times = [await strategy.next_request_time(0) for _ in range(2)]
+        assert times == [1005.0, 1010.0]
 
 
 class TestThroughputStrategy:
