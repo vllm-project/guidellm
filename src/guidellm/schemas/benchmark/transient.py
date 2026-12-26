@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field, NonNegativeFloat, NonNegativeInt
@@ -44,6 +45,8 @@ class TransientPhaseConfig(StandardBaseModel):
             return TransientPhaseConfig.model_validate(value)
 
         if isinstance(value, int | float):
+            if not math.isfinite(value):
+                raise ValueError(f"Transient phase value must be finite, got {value}")
             kwargs: dict[str, Any] = {
                 "percent": value if value < 1.0 else None,
                 "value": value if value >= 1.0 else None,
@@ -61,6 +64,7 @@ class TransientPhaseConfig(StandardBaseModel):
         ),
         examples=[0.0, 0.5],
         lt=1.0,
+        allow_inf_nan=False,
     )
     value: NonNegativeInt | NonNegativeFloat | None = Field(
         default=None,
@@ -70,6 +74,7 @@ class TransientPhaseConfig(StandardBaseModel):
             "target mode unavailable"
         ),
         examples=[1.0, 2.0],
+        allow_inf_nan=False,
     )
     mode: Literal[
         "duration", "requests", "prefer_duration", "prefer_requests", "both"

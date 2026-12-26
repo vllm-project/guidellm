@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from guidellm.scheduler import SchedulerProgress, SchedulerState
 from guidellm.schemas import RequestInfo, RequestTimings
 from guidellm.schemas.benchmark import TransientPhaseConfig
+from guidellm.schemas.benchmark.profiles.concurrent import ConcurrentProfileArgs
 
 
 def _run_synchronous(
@@ -260,3 +262,52 @@ class TestTransientPhaseConfigDurationTransitions:
 
         assert active is True
         assert transition_time == expected_transition
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_create_from_value_rejects_non_finite(value: float) -> None:
+    """
+    Reject NaN and infinite scalar transient phase values.
+
+    NaN previously fell through both the percent and value branches and
+    silently became "no warmup/cooldown"; inf was accepted as a
+    never-ending phase.
+
+    ## WRITTEN BY AI ##
+    """
+    with pytest.raises(ValueError, match="finite"):
+        TransientPhaseConfig.create_from_value(value)
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"value": float("nan")},
+        {"value": float("inf")},
+        {"percent": float("nan")},
+        {"percent": float("inf")},
+    ],
+)
+def test_transient_config_rejects_non_finite_fields(kwargs: dict) -> None:
+    """
+    Reject non-finite percent/value in dict-form transient config.
+
+    ## WRITTEN BY AI ##
+    """
+    with pytest.raises(ValidationError):
+        TransientPhaseConfig.model_validate(kwargs)
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("field", ["warmup", "cooldown"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_profile_rejects_non_finite_transient(field: str, value: float) -> None:
+    """
+    Reject NaN/inf warmup and cooldown on profile args.
+
+    ## WRITTEN BY AI ##
+    """
+    with pytest.raises(ValidationError):
+        ConcurrentProfileArgs(streams=2, **{field: value})
