@@ -16,6 +16,7 @@ from guidellm.benchmark.schemas.metrics import (
     GenerativeAudioMetricsSummary,
     GenerativeMetrics,
     GenerativeMetricsSummary,
+    GenerativeTextMetricsSummary,
     GenerativeToolCallMetricsSummary,
     SchedulerMetrics,
 )
@@ -469,6 +470,96 @@ def test_timed_metrics_exclude_missing_values_from_rates_and_concurrency():
     assert summary.output.successful.count == 2
     assert summary.output_per_second.successful.median == pytest.approx(4.0)
     assert summary.output_concurrency.successful.count == 2
+
+
+def _sequential_text_stats(count: int) -> list[GenerativeRequestStats]:
+    """Back-to-back one-second requests with 100 input and 10 output tokens."""
+    stats = []
+    for index in range(count):
+        timings = RequestTimings(
+            resolve_start=100.0 + index,
+            resolve_end=101.0 + index,
+            request_start=100.0 + index,
+            request_end=101.0 + index,
+        )
+        stats.append(
+            GenerativeRequestStats(
+                request_id=f"seq-{index}",
+                info=RequestInfo(
+                    request_id=f"seq-{index}", status="completed", timings=timings
+                ),
+                input_metrics=UsageMetrics(text_tokens=100),
+                output_metrics=UsageMetrics(text_tokens=10),
+            )
+        )
+    return stats
+
+
+@pytest.mark.regression
+def test_timed_metrics_rates_cover_the_measurement_window():
+    """
+    Per-second rates divide by the measurement window, not by the time between
+    the first and last request ends.
+
+    Four back-to-back one-second requests deliver 40 tokens in 4 seconds. Without
+    the window the first request's second is dropped and the mean reads 40 / 3.
+
+    ## WRITTEN BY AI ##
+    """
+    metrics = [(float(i), float(i + 1), 100, 10) for i in range(4)]
+
+    summary = GenerativeMetricsSummary.compile_timed_metrics(
+        successful=metrics,
+        incomplete=[],
+        errored=[],
+        start_time=0.0,
+        end_time=4.0,
+    )
+
+    assert summary is not None
+    assert summary.output_per_second.successful.mean == pytest.approx(10.0)
+    assert summary.input_per_second.successful.mean == pytest.approx(100.0)
+    assert summary.total_per_second.successful.mean == pytest.approx(110.0)
+    assert summary.output_concurrency.successful.mean == pytest.approx(10.0)
+
+
+@pytest.mark.regression
+def test_timed_metrics_total_is_input_plus_output_per_request():
+    """
+    The total distribution holds one input + output value per request instead of
+    the input and output values pooled together.
+
+    ## WRITTEN BY AI ##
+    """
+    summary = GenerativeMetricsSummary.compile_timed_metrics(
+        successful=[(0.0, 1.0, 100, 10), (1.0, 2.0, 300, 30), (2.0, 3.0, None, 5)],
+        incomplete=[],
+        errored=[],
+    )
+
+    assert summary is not None
+    assert summary.total.successful.count == 3
+    assert summary.total.successful.mean == pytest.approx((110 + 330 + 5) / 3)
+    assert summary.total.successful.max == pytest.approx(330)
+
+
+@pytest.mark.regression
+def test_text_summary_rates_use_the_benchmark_window():
+    """
+    GenerativeMetrics.compile passes the measurement window to the text summary,
+    so the text output rate matches the benchmark's output throughput.
+
+    ## WRITTEN BY AI ##
+    """
+    stats = _sequential_text_stats(10)
+
+    summary = GenerativeTextMetricsSummary.compile(
+        successful=stats, incomplete=[], errored=[], start_time=100.0, end_time=110.0
+    )
+
+    assert summary.tokens.output_per_second.successful.mean == pytest.approx(10.0)
+    assert summary.tokens.input_per_second.successful.mean == pytest.approx(100.0)
+    assert summary.tokens.total.successful.mean == pytest.approx(110.0)
 
 
 @pytest.mark.sanity
