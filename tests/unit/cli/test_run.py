@@ -1,13 +1,38 @@
 """Tests for ``guidellm run`` CLI error translation."""
 
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from click.testing import CliRunner
 
 from guidellm.__main__ import cli
 from guidellm.benchmark.entrypoints import resolve_to_single_benchmark
+from guidellm.data.preprocessors import PreprocessorRegistry, TrimTextPadding
+
+
+@pytest.mark.regression
+def test_run_accepts_trim_text_padding():
+    """Resolve the opt-in text padding preprocessor via CLI. ## WRITTEN BY AI ##"""
+    with patch("guidellm.entrypoints.benchmark_generative_text") as benchmark:
+        result = CliRunner().invoke(
+            cli,
+            [
+                "run",
+                "--backend",
+                "kind=openai_http,target=http://localhost:8000",
+                "--data",
+                "kind=json_file,path=conversations.jsonl",
+                "--profile",
+                "kind=constant,rate=1",
+                "--data-preprocessor",
+                "kind=trim_text_padding",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    benchmark.assert_awaited_once()
+    (config,) = benchmark.call_args.kwargs["args"].spec.data_preprocessors
+    assert isinstance(PreprocessorRegistry.create(config), TrimTextPadding)
 
 
 @pytest.mark.regression

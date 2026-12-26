@@ -6,6 +6,7 @@ from .preprocessor import (
     PreprocessorRegistry,
 )
 from .tool_calling import ToolCallingMessageExtractor
+from .trim_text_padding import TrimTextPadding
 from .turn_pivot import TurnPivot
 
 __all__ = [
@@ -15,5 +16,6 @@ __all__ = [
     "MediaEncoder",
     "PreprocessorRegistry",
     "ToolCallingMessageExtractor",
+    "TrimTextPadding",
     "TurnPivot",
 ]

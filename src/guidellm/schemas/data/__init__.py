@@ -46,6 +46,7 @@ from guidellm.schemas.data.preprocessors import (
     GenerativeColumnMapperArgs,
     MediaEncoderArgs,
     ToolCallingMessageExtractorArgs,
+    TrimTextPaddingArgs,
     TurnPivotArgs,
 )
 from guidellm.schemas.data.protocols import InfiniteDataset
@@ -89,6 +90,7 @@ __all__ = [
     "ToolCallingMessageExtractorArgs",
     "TorchDataLoaderArgs",
     "TraceDataArgs",
+    "TrimTextPaddingArgs",
     "TurnPivotArgs",
     "WEKATraceFormatArgs",
     "parse_aspect_ratio",

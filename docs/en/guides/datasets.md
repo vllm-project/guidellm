@@ -67,7 +67,22 @@ The `--data-column-mapper` accepts a string mapping column types to column names
 
 ### Preprocessors
 
-With `--data-preprocessor` you can control the GuideLLM preprocessors to apply: preprocessors include `encode_media`, `tool_calling_message_extractor`, `turn_pivot`.
+Use `--data-preprocessor` to select which preprocessors run after column mapping. Options include `encode_media`, `tool_calling_message_extractor`, `turn_pivot`, and `trim_text_padding`. Specifying this option replaces the default list. To keep media encoding, also pass `--data-preprocessor kind=encode_media`.
+
+#### Trimming Trailing Padding Turns
+
+Some datasets store one conversation per row with a fixed number of column pairs such as `prompt_0` and `output_tokens_count_0`. If empty prompts with zero output tokens mark unused turns at the end of a row, add this option to `guidellm run`.
+
+`--data-preprocessor kind=trim_text_padding`
+
+For example, GuideLLM builds four requests by default for a row with two real turns followed by two padding turns. With `trim_text_padding`, it builds only the first two requests. The second retains the full history of the first.
+
+Each padding turn must contain exactly the following two mapped columns, each with one value.
+
+- `text_column` must contain `""` or `null`.
+- `output_tokens_count_column` must contain integer `0` or `null`.
+
+Whitespace, positive output counts, and extra mapped columns such as media or scheduling data prevent a match. The preprocessor raises an error if the entire row is padding or if a non-padding turn follows padding. Explicit `conversation_turns` graphs pass through unchanged.
 
 ### Data Finalizer
 
