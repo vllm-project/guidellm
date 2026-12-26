@@ -176,15 +176,11 @@ class TraceSessionTiming:
             return
 
         session_start, session_end = bounds
-        placed = self._placed_session_ends
         if session_end == session_start:
-            # Instantaneous (single-turn) session: packing cannot overlap
-            # without collapsing distinct arrivals. Leave the start in place.
-            if self._first_session_start is None:
-                self._first_session_start = session_start
-            placed.append(session_end)
+            # Instantaneous sessions keep their arrival time and occupy no lane.
             return
 
+        placed = self._placed_session_ends
         new_start = self._packed_session_start(session_start, placed)
         if new_start < session_start:
             # relative_timestamp is non-negative, so cap the pull at the
