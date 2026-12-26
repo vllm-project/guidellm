@@ -133,6 +133,7 @@ class DatasetsIterator(TorchIterableDataset[DataT]):
                 dataset_iters.append(iter(dataset))
 
             while max_items is None or gen_count < max_items:
+                count_before_row = gen_count
                 try:
                     row: list[dict[str, Any]] = [
                         {"dataset": next(dataset_iter)}
@@ -168,7 +169,8 @@ class DatasetsIterator(TorchIterableDataset[DataT]):
                         "Check data format and preprocessor configuration.",
                         err,
                     )
-                    gen_count -= 1
+                    # A row that failed doesn't count toward max_items
+                    gen_count = count_before_row
 
         if processed_count > 0 and yield_count == 0:
             raise ValueError(
