@@ -537,6 +537,11 @@ class OpenAIHTTPBackend(Backend):
         else:
             iterations = request_handler.add_streaming_line(chunk)
 
+        if request_timings.finish_iteration is None and getattr(
+            request_handler, "finish_reason_received", False
+        ):
+            request_timings.finish_iteration = iter_time
+
         if request_handler.last_iteration_had_audio:
             if request_timings.first_audio_iteration is None:
                 request_timings.first_audio_iteration = iter_time

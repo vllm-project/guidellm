@@ -87,6 +87,13 @@ class RequestTimings(StandardBaseDict):
     last_request_iteration: float | None = Field(
         default=None,
     )
+    finish_iteration: float | None = Field(
+        default=None,
+        description=(
+            "Unix timestamp of the first stream event that reported the end of "
+            "generation, unless it was cut by the output token limit"
+        ),
+    )
     request_iterations: int = Field(
         default=0,
     )

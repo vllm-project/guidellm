@@ -628,6 +628,26 @@ class TestResponsesRequestHandler:
         assert response.input_metrics.text_tokens == expected_input_tokens
         assert response.output_metrics.text_tokens == expected_output_tokens
 
+    @pytest.mark.smoke
+    @pytest.mark.parametrize(
+        ("event_type", "expected"),
+        [("response.completed", True), ("response.incomplete", False)],
+    )
+    def test_streaming_records_completion(self, valid_instances, event_type, expected):
+        """Only response.completed sets the finish flag.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        instance.add_streaming_line(
+            'data: {"type": "response.output_text.delta", "delta": "Hi"}'
+        )
+        assert instance.finish_reason_received is False
+        instance.add_streaming_line(
+            f'data: {{"type": "{event_type}", "response": {{}}}}'
+        )
+        assert instance.finish_reason_received is expected
+
     @pytest.mark.regression
     @pytest.mark.parametrize(
         "response",
