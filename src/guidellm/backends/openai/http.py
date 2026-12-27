@@ -578,15 +578,47 @@ class OpenAIHTTPBackend(Backend):
 
     async def _aiter_lines(self, stream: httpx2.Response) -> AsyncIterator[str]:
         """
-        Asynchronously iterate over lines in an HTTP response stream.
+        Asynchronously iterate over the SSE lines of an HTTP response stream.
+
+        Lines end at ``\\n`` (a trailing ``\\r`` is dropped). ``aiter_lines``
+        also breaks lines on characters such as U+2028, which JSON allows
+        unescaped inside strings, and so cut ``data:`` lines apart. The lines
+        of an event are yielded when the blank line that dispatches the event
+        arrives, or when the stream ends.
 
         :param stream: HTTP response object with streaming content
-        :yield: Lines of text from the response stream
+        :yield: Non-blank lines of the response stream, without line endings
         """
-        async for line in stream.aiter_lines():
-            if not line.strip():
-                continue  # Skip blank lines
-            yield line
+        # Each read is appended to one buffer. Complete lines are cut from its
+        # front, and the bytes they used are dropped once per read, so each
+        # byte is copied a fixed number of times. `scanned` marks how far the
+        # buffer has been searched for "\n": a long line that arrives over many
+        # reads is searched once, not again from its start on every read.
+        # Splitting bytes on "\n" before decoding is safe because "\n" never
+        # occurs inside a multi-byte UTF-8 character.
+        buffer = bytearray()
+        event: list[str] = []
+        scanned = 0
+        async for chunk in stream.aiter_bytes():
+            buffer += chunk
+            start = 0
+            while (end := buffer.find(b"\n", scanned)) != -1:
+                line = buffer[start:end].rstrip(b"\r")
+                start = scanned = end + 1
+                if line and not line.isspace():
+                    event.append(line.decode("utf-8", errors="replace"))
+                    continue
+                # A blank line dispatches the event.
+                for event_line in event:
+                    yield event_line
+                event.clear()
+            del buffer[:start]
+            scanned = len(buffer)
+        line = buffer.rstrip(b"\r")
+        if line and not line.isspace():
+            event.append(line.decode("utf-8", errors="replace"))
+        for event_line in event:
+            yield event_line
 
     async def _aiter_raw_bytes(self, stream: httpx2.Response) -> AsyncIterator[bytes]:
         """
