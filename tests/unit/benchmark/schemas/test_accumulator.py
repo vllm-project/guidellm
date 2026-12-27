@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from guidellm.benchmark.schemas.accumulator import GenerativeRequestsAccumulator
@@ -322,3 +324,169 @@ class TestGetWithinRange:
         in_range = acc.get_within_range(10.0, 20.0, closed=True)
 
         assert [stats.request_id for stats in in_range] == ["inside"]
+
+
+def _record(
+    acc: GenerativeRequestsAccumulator,
+    request_id: str,
+    usage_tokens: int | None,
+    prefer_response_metrics: bool = True,
+) -> None:
+    """Record one completed response whose request targets 30 output tokens."""
+    request = GenerationRequest(
+        request_id=request_id, output_metrics=UsageMetrics(text_tokens=30)
+    )
+    info = RequestInfo(request_id=request_id, status="completed")
+    info.timings.request_start = 0.0
+    info.timings.request_end = 1.0
+    info.timings.resolve_end = 1.0
+    response = GenerationResponse(
+        request_id=request_id,
+        request_args=None,
+        text="three four",
+        reasoning_text="one two ",
+        output_metrics=UsageMetrics(text_tokens=usage_tokens),
+    )
+    acc.update_estimate(response, request, info, prefer_response_metrics)
+
+
+def _counting_accumulator(**kwargs) -> tuple[GenerativeRequestsAccumulator, Mock]:
+    acc = GenerativeRequestsAccumulator(**kwargs)
+    counter = Mock(side_effect=lambda texts: [len(text.split()) for text in texts])
+    acc.set_output_token_counter(counter)
+    return acc, counter
+
+
+class TestCountMissingOutputTokens:
+    """
+    Tests for counting output tokens of responses that arrive without usage.
+
+    ## WRITTEN BY AI ##
+    """
+
+    @pytest.mark.sanity
+    def test_counts_text_instead_of_target_when_usage_missing(self):
+        """
+        Without usage the stats start at the request target; counting replaces
+        it with the token count of the reasoning and response text.
+
+        ## WRITTEN BY AI ##
+        """
+        acc, _ = _counting_accumulator()
+        _record(acc, "req-1", usage_tokens=None)
+        assert acc.requests_stats[0].output_tokens == 30
+
+        acc.count_missing_output_tokens()
+
+        assert acc.requests_stats[0].output_tokens == 4
+
+    @pytest.mark.sanity
+    def test_counts_after_sampling_cleared_the_output(self):
+        """
+        The text is kept for counting even when sampling clears the output.
+
+        ## WRITTEN BY AI ##
+        """
+        acc, _ = _counting_accumulator(sample_size=0)
+        _record(acc, "req-1", usage_tokens=None)
+        assert acc.requests_stats[0].output is None
+
+        acc.count_missing_output_tokens()
+
+        assert acc.requests_stats[0].output_tokens == 4
+
+    @pytest.mark.sanity
+    def test_server_usage_is_left_alone(self):
+        """
+        Responses that report usage are neither kept nor recounted.
+
+        ## WRITTEN BY AI ##
+        """
+        acc, counter = _counting_accumulator()
+        _record(acc, "req-1", usage_tokens=7)
+
+        acc.count_missing_output_tokens()
+
+        counter.assert_not_called()
+        assert acc.requests_stats[0].output_tokens == 7
+
+    @pytest.mark.sanity
+    def test_preferring_request_metrics_keeps_the_request_count(self):
+        """
+        With prefer_response_metrics=False the request's count stands, so the
+        response text is not counted.
+
+        ## WRITTEN BY AI ##
+        """
+        acc, counter = _counting_accumulator()
+        _record(acc, "req-1", usage_tokens=None, prefer_response_metrics=False)
+
+        acc.count_missing_output_tokens()
+
+        counter.assert_not_called()
+        assert acc.requests_stats[0].output_tokens == 30
+
+    @pytest.mark.sanity
+    def test_without_a_counter_no_text_is_kept(self):
+        """
+        Without a counter (e.g. the tokenizer failed to load) nothing is kept,
+        and the request target stays.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator(sample_size=0)
+        _record(acc, "req-1", usage_tokens=None)
+
+        acc.count_missing_output_tokens()
+
+        assert acc.requests_stats[0].output_tokens == 30
+        assert acc._uncounted_outputs == []
+
+    @pytest.mark.sanity
+    def test_kept_text_is_counted_once_it_exceeds_the_limit(self, monkeypatch):
+        """
+        Kept text is bounded: past the limit it is counted on the spot and
+        released, and the final count covers the rest. Each response keeps 18
+        characters, so the third one crosses a 40-character limit.
+
+        ## WRITTEN BY AI ##
+        """
+        monkeypatch.setattr(
+            GenerativeRequestsAccumulator, "max_uncounted_characters", 40
+        )
+        acc, counter = _counting_accumulator(sample_size=0)
+
+        _record(acc, "req-1", usage_tokens=None)
+        _record(acc, "req-2", usage_tokens=None)
+        assert counter.call_count == 0
+        _record(acc, "req-3", usage_tokens=None)
+        assert counter.call_count == 1
+        assert len(counter.call_args.args[0]) == 3
+        assert acc._uncounted_outputs == []
+
+        _record(acc, "req-4", usage_tokens=None)
+        acc.count_missing_output_tokens()
+
+        assert [s.output_tokens for s in acc.requests_stats] == [4, 4, 4, 4]
+
+    @pytest.mark.sanity
+    def test_counting_error_keeps_the_request_count_and_stops_counting(self):
+        """
+        If the tokenizer raises while counting, the benchmark goes on: the
+        responses not counted yet keep the request target and counting stops.
+
+        ## WRITTEN BY AI ##
+        """
+        acc = GenerativeRequestsAccumulator()
+        counter = Mock(side_effect=RuntimeError("tokenizer broke"))
+        acc.set_output_token_counter(counter)
+        _record(acc, "req-1", usage_tokens=None)
+        _record(acc, "req-2", usage_tokens=None)
+
+        acc.count_missing_output_tokens()
+        _record(acc, "req-3", usage_tokens=None)
+        acc.count_missing_output_tokens()
+
+        assert counter.call_count == 1
+        assert [s.output_tokens for s in acc.requests_stats] == [30, 30, 30]
+        assert acc._uncounted_outputs == []
