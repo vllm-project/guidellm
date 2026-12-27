@@ -484,7 +484,7 @@ class SyntheticTextDataArgs(DataArgs):
         if isinstance(v, str):
             try:
                 v = json.loads(v)
-            except (json.JSONDecodeError, ValueError) as err:
+            except json.JSONDecodeError as err:
                 raise ValueError(
                     f"{field} string must be a JSON int or list of ints, got {v!r}"
                 ) from err

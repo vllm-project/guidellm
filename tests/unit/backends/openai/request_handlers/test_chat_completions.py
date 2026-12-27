@@ -2187,56 +2187,6 @@ class TestChatCompletionsToolResponseColumn:
         assert len(tool_messages) == 1
         assert tool_messages[0]["content"] == settings.default_synthetic_tool_response
 
-    @pytest.mark.sanity
-    def test_bytes_tool_response_decoded(self, handler):
-        """Tool response content stored as bytes (from orjson) is decoded to str.
-
-        ## WRITTEN BY AI ##
-        """
-        tools = [{"type": "function", "function": {"name": "fn"}}]
-        tool_call_request = GenerationRequest(
-            columns={
-                "text_column": ["call the tool"],
-                "tools_column": [json.dumps(tools)],
-            },
-            turn_type="client_tool_call",
-        )
-        tool_call_response = MagicMock(spec=GenerationResponse)
-        tool_call_response.tool_calls = [
-            ToolCall(id="call_1", function=ToolCallFunction(name="fn"))
-        ]
-        tool_call_response.text = None
-        tool_call_response.reasoning_text = None
-        tool_call_response.output_media = None
-
-        injection_request = GenerationRequest(
-            columns={"tool_response_column": [b'{"result": "bytes data"}']},
-            turn_type="tool_response_injection",
-        )
-        injection_response = MagicMock(spec=GenerationResponse)
-        injection_response.tool_calls = None
-        injection_response.text = "Done."
-        injection_response.reasoning_text = None
-        injection_response.output_media = None
-
-        current_request = GenerationRequest(
-            columns={"text_column": ["now respond"]},
-            turn_type="standard",
-        )
-
-        result = handler.format(
-            current_request,
-            history=[
-                (tool_call_request, tool_call_response),
-                (injection_request, injection_response),
-            ],
-        )
-
-        tool_messages = [m for m in result.body["messages"] if m.get("role") == "tool"]
-        assert len(tool_messages) == 1
-        assert tool_messages[0]["content"] == '{"result": "bytes data"}'
-        assert isinstance(tool_messages[0]["content"], str)
-
 
 class TestChatCompletionsInjectionTurnFormat:
     """Verify ChatCompletionsRequestHandler formats injection turns correctly

@@ -38,7 +38,7 @@ def coerce_int_list(value: Any, field_name: str) -> Any:
     :raises ValueError: If the value is empty or not number-shaped
     """
     if isinstance(value, str):
-        with contextlib.suppress(json.JSONDecodeError, ValueError):
+        with contextlib.suppress(json.JSONDecodeError):
             value = json.loads(value)
     if not value:
         raise ValueError(f"{field_name} requires at least one value")
@@ -124,7 +124,7 @@ class ProfileArgs(PydanticClassRegistryMixin["ProfileArgs"], ABC):
     @classmethod
     def _coerce_transient_phase(cls, v: Any) -> Any:
         if isinstance(v, str):
-            with contextlib.suppress(json.JSONDecodeError, ValueError):
+            with contextlib.suppress(json.JSONDecodeError):
                 v = json.loads(v)
         if isinstance(v, int | float | None):
             return TransientPhaseConfig.create_from_value(v)

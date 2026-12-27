@@ -97,13 +97,6 @@ def usage_tokens(
     return int(prompt), int(output)
 
 
-def _json_dumps(value: Any) -> str:
-    dumped = json.dumps(value)
-    if isinstance(dumped, bytes):
-        return dumped.decode()
-    return dumped
-
-
 def parse_gen_ai_messages(value: Any) -> list[dict[str, Any]]:
     """Normalize ``gen_ai.input/output.messages`` to OpenAI chat dicts.
 
@@ -122,7 +115,7 @@ def parse_gen_ai_messages(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, str | bytes):
         try:
             parsed = json.loads(value)
-        except (TypeError, ValueError) as exc:
+        except json.JSONDecodeError as exc:
             raise InvalidRowError(
                 f"OTEL format: gen_ai messages are not valid JSON: {value!r}"
             ) from exc
@@ -168,7 +161,7 @@ def span_tool_definitions(attributes: dict[str, Any]) -> Any | None:
     if isinstance(defs, str | bytes):
         try:
             return json.loads(defs)
-        except (TypeError, ValueError) as exc:
+        except json.JSONDecodeError as exc:
             raise InvalidRowError(
                 "OTEL format: gen_ai.tool.definitions is not valid JSON"
             ) from exc
@@ -216,7 +209,7 @@ def _normalize_openai_tool_call(call: Any) -> dict[str, Any]:
         function = {}
     arguments = function.get("arguments", call.get("arguments", {}))
     if not isinstance(arguments, str):
-        arguments = _json_dumps(arguments if arguments is not None else {})
+        arguments = json.dumps(arguments if arguments is not None else {})
     name = function.get("name") or call.get("name") or ""
     return {
         "id": str(call.get("id") or call.get("tool_call_id") or ""),
@@ -266,7 +259,7 @@ def _tool_call_from_part(part: dict[str, Any]) -> dict[str, Any]:
         if not name:
             name = function.get("name")
     if not isinstance(arguments, str):
-        arguments = _json_dumps(arguments if arguments is not None else {})
+        arguments = json.dumps(arguments if arguments is not None else {})
     return {
         "id": str(part.get("id") or part.get("tool_call_id") or ""),
         "type": "function",
@@ -277,7 +270,7 @@ def _tool_call_from_part(part: dict[str, Any]) -> dict[str, Any]:
 def _tool_response_from_part(part: dict[str, Any]) -> dict[str, Any]:
     content = part.get("result", part.get("response", part.get("content", "")))
     if not isinstance(content, str):
-        content = _json_dumps(content if content is not None else "")
+        content = json.dumps(content if content is not None else "")
     return {
         "role": "tool",
         "tool_call_id": str(part.get("id") or part.get("tool_call_id") or ""),
@@ -369,7 +362,7 @@ def finish_reasons_indicate_tool_call(attributes: dict[str, Any]) -> bool:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except (TypeError, ValueError):
+        except json.JSONDecodeError:
             return False
     if not isinstance(parsed, list):
         return False
@@ -397,7 +390,7 @@ def stringify_tool_result(value: Any) -> str:
         return value
     if value is None:
         return ""
-    return _json_dumps(value)
+    return json.dumps(value)
 
 
 def execute_tool_result_text(span: dict[str, Any]) -> str | None:

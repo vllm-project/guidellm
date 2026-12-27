@@ -39,7 +39,7 @@ class AsyncProfileArgs(ProfileArgs):
         Allow single integer or list of integers.
         """
         if isinstance(value, str):
-            with contextlib.suppress(json.JSONDecodeError, ValueError):
+            with contextlib.suppress(json.JSONDecodeError):
                 value = json.loads(value)
         if not value:
             raise ValueError("rate requires at least one value")
