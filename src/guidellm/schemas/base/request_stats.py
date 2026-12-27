@@ -49,6 +49,16 @@ class GenerativeRequestStats(StandardBaseDict):
     response_id: str | None = Field(
         default=None, description="Unique identifier matching vLLM Response ID"
     )
+    response_status: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Provider response status, independent of scheduler status.",
+    )
+    response_incomplete_reason: str | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Reason the provider marked the response incomplete.",
+    )
     request_args: str | None = Field(
         default=None, description="Backend arguments used for this request"
     )

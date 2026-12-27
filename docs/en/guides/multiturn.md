@@ -260,6 +260,8 @@ guidellm run \
 
 When enabled, GuideLLM sends only the current turn's input and references the previous response by ID. The server reconstructs the full conversation context internally.
 
+When debugging a failed follow-up, check the previous turn in the per-request JSON results. A request can have `info.status="completed"` while the provider reports `response_status="incomplete"` and `response_incomplete_reason="max_output_tokens"`. Some servers reject an incomplete response as a `previous_response_id`.
+
 **Requirements:**
 
 - The server must support `previous_response_id` with response storage enabled. For vLLM, set the `VLLM_ENABLE_RESPONSES_API_STORE=1` environment variable when starting the server.
