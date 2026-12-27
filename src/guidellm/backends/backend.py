@@ -62,8 +62,8 @@ class Backend(
         """
         Create a backend instance based on the backend type.
 
-        :param type_: The type of backend to create
-        :param kwargs: Additional arguments for backend initialization
+        :param args: Backend arguments; ``args.kind`` selects the registered backend
+            and ``args`` is passed to its constructor
         :return: An instance of a subclass of Backend
         :raises ValueError: If the backend type is not registered
         """
