@@ -29,6 +29,14 @@ guidellm run --<option> kind=<TYPE>,key=value,...
 
 Use comma-separated key=value pairs for flat settings (for example, `--data kind=synthetic_text,prompt_tokens=256,output_tokens=128`). Use serialized JSON or YAML when any value is nested (for example, `--data '{"kind":"huggingface","source":"org/dataset","load_kwargs":{"split":"test"}}'`). Do not mix inline key=value and JSON/YAML in the same option. Some options can be repeated to supply multiple values (for example, multiple `--data` or `--constraint` entries).
 
+Use `guidellm explain` to inspect an option's description and available kinds,
+or a kind's schema fields, without starting a benchmark:
+
+```bash
+guidellm explain profile
+guidellm explain profile concurrent
+```
+
 ### Basic Example
 
 To run a benchmark against your local vLLM server with default settings:
