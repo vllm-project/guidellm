@@ -66,6 +66,8 @@ GuideLLM analyzes the initial benchmarks before selecting adaptive points. When 
 
 The adaptive grid uses the largest step up to `max_step` that keeps the requested lower points positive. The selection center is rounded to the nearest multiple of that step to form the integer anchor, with ties rounding upward. If even a step of one cannot fit all lower points, non-positive candidates are omitted. The anchor is also a candidate, so a grid has up to `2 * points_each_side + 1` points before excluding measurements already taken.
 
+`min_streams` and `max_streams` bound the initial sweep only. For example, with initial points `1, 3, 5, 7, 9`, a center of 7, `max_step=1`, and five points per side, the adaptive candidates include 10, 11, and 12. Leave `adaptive` off if the configured range is a hard limit.
+
 For example, a selection center of `19.97` with `points_each_side=5` and `max_step=3` produces an anchor of `21` and this candidate grid:
 
 ```text

@@ -146,7 +146,6 @@ guidellm run --profile kind=concurrent,streams=10
 | ----------------- | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | `streams`         | 要维持的并发流数；可以是列表 | `--profile kind=concurrent,streams=10` 或 `--profile '{"kind":"concurrent","streams":[16,32]}'` |
 | `rampup_duration` | 分散初始请求的秒数           | `--profile kind=concurrent,streams=10,rampup_duration=10`                                       |
-| `max_concurrency` | 可调度的最大并发请求数       | `--profile kind=concurrent,streams=10,max_concurrency=10`                                       |
 
 你可以使用 `--override` 选项指定一组 stream 值，从而以不同 stream 数运行多种并发“策略”（子基准测试）。例如，`--profile kind=concurrent --override profile.streams 10,20,30` 会分别以 10、20 和 30 个 stream 运行并发策略。
 
@@ -217,7 +216,7 @@ Sweep 配置会按顺序运行一系列基准测试策略，以找到给定模�
 2. 然后运行 `throughput` 策略以确定峰值吞吐量；
 3. 最后运行一系列异步策略，其速率在基准速率和最大吞吐量之间插值。（插值策略的数量为 `sweep_size` 减 2。）异步阶段使用的策略类型由 `strategy_type` 参数决定，默认为 `constant`。异步阶段中，如果某个速率触发了 `stopping_scope="all"` 约束，剩余速率会被跳过。
 
-例如，以下命令会运行包含 10 种策略、预热时长为 10 秒且策略类型为 `poisson` 的 sweep：
+下面的 sweep 共配置十种策略。吞吐量策略用十秒逐步增加负载，随后的泊松策略直接按各自的目标速率发起请求。
 
 ```bash
 guidellm run --profile kind=sweep,sweep_size=10,rampup_duration=10,strategy_type=poisson
