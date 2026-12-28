@@ -20,18 +20,23 @@ def explain(option: str, kind: str | None) -> None:
     :param option: Run option name, for example ``profile``
     :param kind: Optional registered kind, for example ``concurrent``
     """
-    name = option.removeprefix("--").replace("_", "-")
+    lookup = (
+        option
+        if option.startswith("-") and not option.startswith("--")
+        else f"--{option.removeprefix('--').replace('_', '-')}"
+    )
     param = next(
         (
             param
             for param in run.params
-            if isinstance(param, click.Option) and f"--{name}" in param.opts
+            if isinstance(param, click.Option) and lookup in param.opts
         ),
         None,
     )
     if param is None:
         raise click.UsageError(f"Unknown run option: {option}")
 
+    name = next(opt for opt in param.opts if opt.startswith("--")).removeprefix("--")
     click.echo(f"--{name}: {param.help or 'No description available.'}")
     if not isinstance(param, RegistryConfigOption) or param.registry_type is None:
         if kind is not None:
@@ -44,7 +49,7 @@ def explain(option: str, kind: str | None) -> None:
         click.echo(f"Available kinds: {', '.join(names)}")
         return
 
-    model = registry.get_registered_object(kind)
+    model = registry.get_registered_object(kind) if kind in names else None
     if model is None:
         raise click.UsageError(
             f"Unknown {name} kind: {kind}. Choose from: {', '.join(names)}"
