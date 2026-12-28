@@ -33,6 +33,7 @@ import click
 
 from .config import config
 from .env import env
+from .explain import explain
 from .export import export
 from .mock_server import mock_server
 from .preprocess import preprocess
@@ -49,6 +50,7 @@ def cli():
 
 # Register all commands and groups
 cli.add_command(env)
+cli.add_command(explain)
 cli.add_command(mock_server)
 cli.add_command(preprocess)
 cli.add_command(run)
