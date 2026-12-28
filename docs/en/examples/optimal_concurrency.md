@@ -34,7 +34,7 @@ Open the console output or JSON report. For each strategy, look at these metrics
 | --------------------------------- | --------------------------------------------------------- |
 | `output_tokens_per_second` (mean) | Server throughput — how much work is getting done         |
 | `time_to_first_token_ms` (p50)    | Median user-perceived wait before they receive a response |
-| `time_to_first_token_ms` (p99)    | Worst-case wait — important for tail latency SLOs         |
+| `time_to_first_token_ms` (p99)    | 99th percentile of the wait for the first token           |
 | `inter_token_latency_ms` (p50)    | How smooth the streaming experience feels                 |
 | `request_latency` (p50)           | Total end-to-end time per request                         |
 
@@ -111,6 +111,8 @@ Results collected using **meta-llama/Llama-3.1-8B-Instruct** on a single **NVIDI
 | constant    | 33.7               | 1.6          | 1728.6          | 123.5         | 133.9         | 19.8         | 19.9         | Sweet spot     |
 | constant    | 46.0               | 1.7          | 1911.7          | 132.6         | 146.6         | 25.0         | 25.5         | Over-saturated |
 | throughput  | 509.8              | 2.1          | 3217.6          | 9947.7        | 21961.3       | 84.1         | 106.8        | Over-saturated |
+
+The table shows TTFT p50 and p95. To test the p99 objective in Step 5, read p99 in the full report or collect it during fixed-stream validation.
 
 In this example, throughput scales linearly from concurrency 1 through ~11 (under-utilized). Between concurrency 15 and 34, throughput is still climbing but TTFT and ITL are creeping up (sweet spot). At concurrency 46, throughput gains flatten while latency continues rising — and the throughput strategy shows TTFT exploding to ~10 seconds, confirming over-saturation.
 
