@@ -33,6 +33,7 @@ from guidellm.benchmark.schemas.metrics import (
     GenerativeMetricsSummary,
     GenerativeTextMetricsSummary,
     GenerativeToolCallMetricsSummary,
+    GenerativeTurnMetrics,
     GenerativeVideoMetricsSummary,
 )
 from guidellm.scheduler import AsyncConstantStrategy, AsyncPoissonStrategy
@@ -199,8 +200,8 @@ def build_report_view(report: GenerativeBenchmarksReport) -> dict[str, Any]:
             turn_agents = turn_bundle["turn_agents"]
             turn_samples = turn_bundle["turn_samples"]
             note_parts: list[str] = []
-            # Note the default filter only when sub-agents exist (control is shown).
-            if turn_bundle["has_subagents"]:
+            # Set when a filter is shown or saved records were dropped.
+            if turn_bundle["default_note"]:
                 note_parts.append(turn_bundle["default_note"])
             if len(benchmarks) > 1:
                 turn_peak_note = (
@@ -784,15 +785,72 @@ def _aggregate_turn_rows(samples: Sequence[dict[str, Any]]) -> list[dict[str, An
     return rows
 
 
+def _turn_rows_from_metrics(
+    turns: Sequence[GenerativeTurnMetrics], samples: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """
+    Convert compiled per-turn metrics for successful requests into report rows.
+
+    Inter-token latency percentiles are weighted by output tokens, as in the
+    run-level metric.
+
+    :param turns: Per-turn metrics compiled over the measured requests
+    :param samples: Compact samples of the saved successful requests, used only
+        for median history length, which compiled metrics do not carry. It can
+        include warmup and cooldown requests, and is None for a turn with no
+        saved record
+    :return: Per-turn rows in the same shape as :func:`_aggregate_turn_rows`
+    """
+    history: dict[int, list[float]] = defaultdict(list)
+    for sample in samples:
+        history[sample["turn_index"]].append(sample["history_len"])
+
+    rows: list[dict[str, Any]] = []
+    for turn in turns:
+        if not turn.request_totals.successful:
+            continue
+        latency = turn.request_latency.successful
+        ttft = turn.time_to_first_token_ms.successful
+        itl = turn.inter_token_latency_ms.successful
+        prompt = turn.prompt_token_count.successful
+        # An empty distribution reports zero, and a missing prompt token count
+        # is compiled as zero. Show both as blank.
+        rows.append(
+            {
+                "turn_index": turn.turn_index,
+                "count": turn.request_totals.successful,
+                "history_len_median": _safe_median(history.get(turn.turn_index, [])),
+                "prompt_tokens_median": prompt.median or None,
+                "prompt_tokens_p95": prompt.percentiles.p95 or None,
+                "request_latency_p95_ms": _ms(latency.percentiles.p95),
+                "request_latency_p99_ms": _ms(latency.percentiles.p99),
+                "ttft_p95_ms": ttft.percentiles.p95 if ttft.count else None,
+                "ttft_p99_ms": ttft.percentiles.p99 if ttft.count else None,
+                "itl_p95_ms": itl.percentiles.p95 if itl.count else None,
+                "itl_p99_ms": itl.percentiles.p99 if itl.count else None,
+            }
+        )
+    return rows
+
+
 def _build_metrics_by_turn(
     benchmark: GenerativeBenchmark,
 ) -> dict[str, Any] | None:
     """
     Build multi-turn samples, agent catalog, and default per-turn aggregates.
 
-    When parent and sub-agent requests both exist, default ``rows`` use parent
-    agents only so branched traffic does not mix into first paint. Compact
-    ``turn_samples`` let the report JS switch among all / parents / subagents.
+    ``rows`` come from the compiled per-turn metrics (successful requests in the
+    measurement window) when those exist and the saved records show no
+    sub-agents. The saved records may be a subset (``sample_size``) and include
+    warmup and cooldown requests.
+
+    Otherwise ``rows`` are aggregated from the saved records and share those
+    limits. Sub-agent runs need this because compiled metrics are not split by
+    agent. If sampling drops every sub-agent record, compiled rows are used and
+    include sub-agent requests. With parents and sub-agents both present, default
+    ``rows`` use parent agents only so branched traffic does not mix into first
+    paint. Compact ``turn_samples`` let the report JS switch among all / parents /
+    subagents.
 
     :param benchmark: Benchmark whose requests may include multi-turn metadata
     :return: Bundle with ``rows``, ``turn_agents``, ``turn_samples``, and agent
@@ -803,8 +861,6 @@ def _build_metrics_by_turn(
         return None
 
     turn_samples = [_turn_sample_from_request(req) for req in successful]
-    if len({sample["turn_index"] for sample in turn_samples}) <= 1:
-        return None
 
     by_agent_count: dict[str | None, int] = defaultdict(int)
     for sample in turn_samples:
@@ -829,6 +885,7 @@ def _build_metrics_by_turn(
     total_successful = len(successful)
 
     # Prefer parents on first paint when both categories exist; otherwise all.
+    default_note: str | None
     if has_subagents and has_parents:
         default_samples = [
             sample for sample in turn_samples if not _is_subagent(sample["agent_id"])
@@ -846,7 +903,25 @@ def _build_metrics_by_turn(
             f"({total_successful}/{total_successful} requests)."
         )
 
-    rows = _aggregate_turn_rows(default_samples)
+    compiled_turns = benchmark.metrics.turns
+    if compiled_turns and not has_subagents:
+        rows = _turn_rows_from_metrics(compiled_turns, turn_samples)
+        turn_count = len(rows)
+        measured = int(benchmark.metrics.request_totals.successful)
+        default_note = (
+            f"Turn curves use all {measured} measured successful requests, "
+            "from any agent."
+            if total_successful < measured
+            else None
+        )
+    else:
+        rows = _aggregate_turn_rows(default_samples)
+        # Count every agent: the filter can switch to turns the default hides.
+        turn_count = len({sample["turn_index"] for sample in turn_samples})
+        if not has_subagents:
+            default_note = None
+    if turn_count <= 1:
+        return None
 
     return {
         "rows": rows,
