@@ -168,13 +168,19 @@ class TestFilterText:
             ("hello world test", "world", None, "world test"),
             ("hello world test", None, "world", "hello "),
             ("hello world test", "hello", "test", "hello world "),
-            ("hello world test", 6, 11, "world test"),
+            ("hello world test", "world", "test", "world "),
+            ("hello world test", 6, 11, "world"),
+            ("hello world test", 6, "test", "world "),
             ("hello world test", 0, 5, "hello"),
             ("hello world test", None, None, "hello world test"),
         ],
     )
     def test_invocation(self, text, filter_start, filter_end, expected):
-        """Test filter_text with various start and end markers."""
+        """
+        Test filter_text with various start and end markers.
+
+        ### WRITTEN BY AI ###
+        """
         result = filter_text(text, filter_start, filter_end)
         assert result == expected
 
