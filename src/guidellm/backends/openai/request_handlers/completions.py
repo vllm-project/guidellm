@@ -374,8 +374,8 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
             audio_seconds=input_details.get("seconds"),
         )
 
-    @staticmethod
     def _extract_output_metrics(
+        self,
         usage: dict[str, int | dict[str, int]],
         usage_metrics: dict[str, int | None],
         text_words: int | None,
@@ -426,10 +426,12 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
             else:
                 output_text_tokens -= output_multimodal_tokens
                 if output_text_tokens < 0:
-                    raise ValueError(
-                        "[UNUSABLE_BACKEND_RESPONSE] output modality token counts "
-                        "exceed the reported total completion_tokens"
-                    )
+                    if not self._stream_aborted:
+                        raise ValueError(
+                            "[UNUSABLE_BACKEND_RESPONSE] output modality token counts "
+                            "exceed the reported total completion_tokens"
+                        )
+                    output_text_tokens = None
 
         return UsageMetrics(
             text_tokens=output_text_tokens,

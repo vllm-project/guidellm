@@ -17,6 +17,7 @@ from logot.logged import warning
 from guidellm.backends.openai.request_handlers.chat_completions import (
     ChatCompletionsRequestHandler,
 )
+from guidellm.backends.openai.request_handlers.common import StreamAbortedError
 from guidellm.backends.openai.request_handlers.completions import (
     TextCompletionsRequestHandler,
 )
@@ -339,6 +340,46 @@ class TestTextCompletionsRequestHandler:
 
     ### WRITTEN BY AI ###
     """
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize("finish_reason", ["abort", "stop", "length"])
+    def test_stream_finish_reason_preserves_usage_and_id(self, finish_reason):
+        """Keep metadata and reject abort. ## WRITTEN BY AI ##"""
+        handler = TextCompletionsRequestHandler()
+        choice = {
+            "index": 0,
+            "finish_reason": finish_reason,
+            "text": "partial",
+        }
+        for event in (
+            {"id": "response-123", "choices": [choice]},
+            {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}},
+        ):
+            handler.add_streaming_line(f"data: {json.dumps(event)}")
+        handler.add_streaming_line("data: [DONE]")
+        response = handler.compile_streaming(
+            GenerationRequest(), GenerationRequestArguments()
+        )
+        assert response.response_id == "response-123"
+        assert response.text == "partial"
+        assert response.input_metrics.total_tokens == 12
+        assert response.output_metrics.total_tokens == 3
+        if finish_reason == "abort":
+            with pytest.raises(StreamAbortedError, match="abort"):
+                handler.post_validation(response)
+        else:
+            handler.post_validation(response)
+
+    @pytest.mark.regression
+    def test_rejects_inconsistent_modality_counts_without_abort(self):
+        """Keep normal completion usage validation strict. ## WRITTEN BY AI ##"""
+        handler = TextCompletionsRequestHandler()
+        usage = {
+            "completion_tokens": 3,
+            "completion_tokens_details": {"audio_tokens": 4},
+        }
+        with pytest.raises(ValueError, match="exceed the reported total"):
+            handler.extract_metrics(usage, "text")
 
     @pytest.mark.regression
     @pytest.mark.parametrize("indices", [[0, 1], [1], [0, 0]])

@@ -459,16 +459,16 @@ class OpenAIHTTPBackend(Backend):
             else:
                 gen_response = await async_compiler(request, arguments)
 
-            try:
-                request_handler.post_validation(gen_response)
-            except StreamAbortedError:
-                yield gen_response, request_info
-                raise
             self._update_audio_response_timings(
                 gen_response,
                 request_info.timings,
                 request_handler,
             )
+            try:
+                request_handler.post_validation(gen_response)
+            except StreamAbortedError:
+                yield gen_response, request_info
+                raise
             self._check_tool_call_expectations(request, gen_response)
             yield gen_response, request_info
         except asyncio.CancelledError as err:

@@ -1105,12 +1105,9 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
                     metrics.video_tokens,
                 )
             )
-            if modality_tokens > total:
-                raise ValueError(
-                    "[UNUSABLE_BACKEND_RESPONSE] output modality token counts "
-                    "exceed the reported total completion_tokens"
-                )
-            metrics.text_tokens = total - modality_tokens
+            metrics.text_tokens = (
+                total - modality_tokens if modality_tokens <= total else None
+            )
         elif not (has_breakdown and has_text_count):
             metrics.text_tokens = None
         if metrics.total_tokens is None and isinstance(total, int):
