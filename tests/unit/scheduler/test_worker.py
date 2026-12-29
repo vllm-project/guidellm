@@ -1159,14 +1159,21 @@ class TestWorkerProcessSessionCap:
         ## WRITTEN BY AI ##
         """
         worker = self._users_worker(session_limit=1)
-        ids = ("fails", "sibling", "queued")
+        ids = ("fails", "sibling", "queued", "child")
         graph = ConversationGraph(
             graph_id="branched",
             nodes={k: ConversationNode(node_id=k, agent_id=k, request=k) for k in ids},
-            edges=[],
+            edges=[
+                ConversationEdge(
+                    source_node_id="sibling",
+                    target_node_id="child",
+                    history_context="full",
+                )
+            ],
             request_infos={k: RequestInfo(request_id=k, node_id=k) for k in ids},
         )
-        worker.turns_queue.append(DAGExecutionState(graph))
+        state = DAGExecutionState(graph)
+        worker.turns_queue.append(state)
         ready, release = asyncio.Event(), asyncio.Event()
         calls, results = [], []
 
@@ -1212,6 +1219,9 @@ class TestWorkerProcessSessionCap:
             sibling.cancel()
             await asyncio.gather(sibling, return_exceptions=True)
 
+        # Abort blocks the queued root. A late success must also leave its child locked.
+        assert state.next_node_ready_at() is None
+        assert state._remaining_parents["child"] == 1
         assert not worker.turns_queue
         assert calls == (["fails"] if outcome == "pending" else ["fails", "sibling"])
         status, response, error = {
@@ -1221,6 +1231,7 @@ class TestWorkerProcessSessionCap:
             "pending": ("cancelled", None, "Request was cancelled"),
         }[outcome]
         assert sorted(results) == [
+            ("child", "cancelled", None, "Request was cancelled"),
             ("fails", "errored", None, "RuntimeError('first')"),
             ("queued", "cancelled", None, "Request was cancelled"),
             ("sibling", status, response, error),
