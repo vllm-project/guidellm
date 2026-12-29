@@ -223,7 +223,7 @@ class DAGExecutionState(Generic[_RequestT, _ResponseT]):
 
     def abort(self) -> list[str]:
         """
-        Abort the graph, cancelling all remaining nodes.
+        Prevent further claims. The worker handles cancellation of incomplete nodes.
 
         :return: Incomplete node IDs in ``graph.nodes`` insertion order.
         """

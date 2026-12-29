@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator
 from multiprocessing.connection import Connection
 from multiprocessing.synchronize import Barrier as ProcessingBarrier
 from multiprocessing.synchronize import Event as ProcessingEvent
-from typing import TYPE_CHECKING, Annotated, Generic, Literal
+from typing import TYPE_CHECKING, Annotated, Generic, Literal, cast
 
 try:
     import uvloop
@@ -158,6 +158,9 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         self.backend_started = False
         self.messaging_started = False
         self.turns_queue: list[DAGExecutionState[RequestT, ResponseT]] = []
+        self._node_tasks: dict[
+            DAGExecutionState[RequestT, ResponseT], dict[str, asyncio.Task]
+        ] = {}
         # Sessions being pulled from IPC but not yet appended to turns_queue;
         # reserved across the await so concurrent getters cannot overshoot
         # session_limit.
@@ -493,6 +496,8 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
 
         try:
             state, node_id = await self._get_next_ready_node()
+            task = cast("asyncio.Task", asyncio.current_task())
+            self._node_tasks.setdefault(state, {})[node_id] = task
             request, request_info = self._prepare_node(state, node_id, target_start)
             # Yield each backend chunk into outer `response` so cancel/error
             # handlers still see the final partial response backends emit
@@ -516,6 +521,13 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
                 exc, state, node_id, request, request_info, response
             )
         finally:
+            if state is not None and node_id is not None:
+                tasks = self._node_tasks[state]
+                del tasks[node_id]
+                if not tasks:
+                    del self._node_tasks[state]
+                    if state.is_aborted:
+                        self._release_session(state)
             if request_info is not None:
                 self.strategy.request_completed(request_info)
 
@@ -559,6 +571,9 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
             request_info.settings,
             request_info,
         )
+        # A custom strategy may suppress cancellation while resolving the start.
+        if state.is_aborted:
+            raise asyncio.CancelledError
         if effective_target_start != target_start:
             request_info.timings.targeted_start = effective_target_start
             self._send_update("pending", None, request, request_info)
@@ -588,6 +603,9 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         """Mark node completed and clean up finished graphs."""
         request_info.timings.resolve_end = time.time()
         self._send_update("completed", response, request, request_info)
+        if state.is_aborted:
+            # Preserve the result without unlocking more turns.
+            return
         state.mark_completed(node_id, request, response)
         if state.is_complete:
             self.turns_queue.remove(state)
@@ -628,22 +646,34 @@ class WorkerProcess(Generic[RequestT, ResponseT]):
         state: DAGExecutionState[RequestT, ResponseT],
         skip_node_id: str | None = None,
     ) -> None:
-        """Cancel incomplete nodes and drop the graph from worker queues.
+        """Cancel unclaimed nodes and let claimed tasks report their own outcome.
 
         :param state: Graph execution state to abort.
         :param skip_node_id: Node already reported (errored/cancelled); do not
             send a second cancel update for it.
         """
+        if state.is_aborted:
+            return
+        tasks = self._node_tasks.get(state, {})
         remaining = state.abort()
         for rem_id in remaining:
             if rem_id == skip_node_id:
                 continue
-            rem_node = state.graph.nodes[rem_id]
             rem_info = state.request_infos.get(rem_id)
+            if rem_id in tasks:
+                # Interrupt scheduled waits, but let backend calls drain.
+                if rem_info is not None and rem_info.status == "pending":
+                    tasks[rem_id].cancel()
+                continue
+            rem_node = state.graph.nodes[rem_id]
             if rem_info is not None:
                 rem_info.error = "Request was cancelled"
                 rem_info.timings.resolve_end = time.time()
                 self._send_update("cancelled", None, rem_node.request, rem_info)
+        if not tasks:
+            self._release_session(state)
+
+    def _release_session(self, state: DAGExecutionState[RequestT, ResponseT]) -> None:
         if state in self.turns_queue:
             self.turns_queue.remove(state)
             # A session slot freed; wake waiters blocked on the session cap.
