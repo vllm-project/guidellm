@@ -211,6 +211,7 @@ class TestWorkerMissingToolCallBehavior:
         for _, msg in workers:
             await msg.stop()
 
+    @pytest.mark.regression
     @pytest.mark.parametrize("endpoint", ["/v1/completions", "/v1/chat/completions"])
     @pytest.mark.asyncio
     async def test_abort_errors_and_cancels_following_turns(

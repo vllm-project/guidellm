@@ -11,6 +11,7 @@ from guidellm.backends.openai.request_handlers.completions import (
 from guidellm.schemas import GenerationRequest, GenerationRequestArguments
 
 
+@pytest.mark.regression
 @pytest.mark.parametrize(
     ("handler_type", "is_chat"),
     [(TextCompletionsRequestHandler, False), (ChatCompletionsRequestHandler, True)],

@@ -206,12 +206,16 @@ class OpenAIHTTPBackend(Backend):
         Handles request formatting, timing tracking, API communication, and
         response parsing with streaming support.
 
+        An aborted completion stream yields its partial response for accounting
+        before raising ``StreamAbortedError``. Consumers must exhaust the
+        iterator to determine whether the request succeeded.
+
         :param request: Generation request with content and parameters
         :param request_info: Request tracking info updated with timing metadata
         :param history: Conversation history (currently not supported)
         :raises NotImplementedError: If history is provided
         :raises RuntimeError: If backend is not initialized
-        :raises ValueError: If request type is unsupported
+        :raises ValueError: If request type is unsupported or the stream aborted
         :yields: Tuples of (response, updated_request_info) as generation progresses
         """
         if self._async_client is None:

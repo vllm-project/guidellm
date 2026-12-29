@@ -1075,6 +1075,17 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             and (transcript := "".join(parts))
         ]
 
+    def _preserve_aborted_audio_total(self, response: GenerationResponse) -> None:
+        """Keep an unsplit abort usage total without labeling it as text."""
+        metrics = response.output_metrics
+        if (
+            self._stream_aborted
+            and metrics.total_tokens is None
+            and self.streaming_usage
+            and isinstance(total := self.streaming_usage.get("completion_tokens"), int)
+        ):
+            metrics.unclassified_total_tokens = total
+
     def compile_streaming(
         self, request: GenerationRequest, arguments: GenerationRequestArguments
     ) -> GenerationResponse:
@@ -1120,6 +1131,7 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
                 response.output_metrics.text_tokens = None
                 response.output_metrics.text_words = None
                 response.output_metrics.text_characters = None
+                self._preserve_aborted_audio_total(response)
 
         if self._transport_complete and self._stream_protocol_complete:
             by_choice: dict[int, list[tuple[dict[str, Any], float | None]]] = {}
@@ -1181,6 +1193,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         :return: None.
         :raises ValueError: If an audio stream ended without both protocol markers.
         """
+        if self._stream_aborted:
+            super().post_validation(response)
         has_audio_output = any(
             item.get("modality") == "audio" for item in (response.output_media or [])
         )
