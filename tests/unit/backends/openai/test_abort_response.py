@@ -10,7 +10,11 @@ from guidellm.backends.openai.request_handlers.chat_completions import (
 )
 from guidellm.backends.openai.request_handlers.common import StreamAbortedError
 from guidellm.mock_server.multimodal import mock_pcm16, mock_wav
-from guidellm.schemas import GenerationRequest, GenerationRequestArguments, RequestInfo
+from guidellm.schemas import (
+    GenerationRequest,
+    GenerationRequestArguments,
+    RequestInfo,
+)
 from guidellm.schemas.backends import OpenAIHTTPBackendArgs
 
 
@@ -178,7 +182,7 @@ async def test_resolve_requires_exhaustion_to_observe_abort(respx_mock):
 
 @pytest.mark.regression
 @pytest.mark.parametrize(
-    ("usage", "expected_total", "expected_unclassified"),
+    ("usage", "expected_total", "expected_unclassified", "expected_text"),
     [
         (
             {
@@ -187,22 +191,56 @@ async def test_resolve_requires_exhaustion_to_observe_abort(respx_mock):
             },
             3,
             3,
+            None,
         ),
         (
             {"completion_tokens": 3, "completion_tokens_details": {"audio_tokens": 0}},
-            0,
+            3,
             None,
+            3,
+        ),
+        (
+            {
+                "completion_tokens": 3,
+                "completion_tokens_details": {"audio_tokens": 0, "reasoning_tokens": 3},
+            },
+            3,
+            None,
+            3,
+        ),
+        (
+            {
+                "completion_tokens": 3,
+                "completion_tokens_details": {"audio_tokens": 1, "reasoning_tokens": 2},
+            },
+            3,
+            None,
+            2,
         ),
         (
             {"completion_tokens": 3, "completion_tokens_details": {"audio_tokens": 3}},
             3,
             None,
+            0,
         ),
-        ({"prompt_tokens": 12}, None, None),
+        (
+            {
+                "completion_tokens": 3,
+                "completion_tokens_details": {
+                    "completion_tokens": 0,
+                    "audio_tokens": 1,
+                    "reasoning_tokens": 2,
+                },
+            },
+            3,
+            None,
+            2,
+        ),
+        ({"prompt_tokens": 12}, None, None, None),
     ],
 )
 def test_aborted_audio_uses_original_total_only_without_breakdown(
-    usage, expected_total, expected_unclassified
+    usage, expected_total, expected_unclassified, expected_text
 ):
     """Keep the original total without overriding a breakdown. ## WRITTEN BY AI ##"""
     handler = ChatCompletionsRequestHandler()
@@ -229,6 +267,12 @@ def test_aborted_audio_uses_original_total_only_without_breakdown(
     response = handler.compile_streaming(request, arguments)
     assert response.output_metrics.total_tokens == expected_total
     assert response.output_metrics.unclassified_total_tokens == expected_unclassified
-    assert response.output_metrics.text_tokens is None
+    assert response.output_metrics.text_tokens == expected_text
+    details = usage.get("completion_tokens_details", {})
+    assert response.output_metrics.audio_tokens == details.get("audio_tokens")
+    assert response.output_metrics.reasoning_tokens == details.get("reasoning_tokens")
+    info = RequestInfo(request_id=request.request_id, status="errored")
+    stats = response.compile_stats(request, info)
+    assert stats.output_tokens == expected_total
     with pytest.raises(StreamAbortedError, match="abort"):
         handler.post_validation(response)

@@ -1076,14 +1076,44 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         ]
 
     def _preserve_aborted_audio_total(self, response: GenerationResponse) -> None:
-        """Keep an unsplit abort usage total without labeling it as text."""
         metrics = response.output_metrics
-        if (
-            self._stream_aborted
-            and metrics.total_tokens is None
-            and self.streaming_usage
-            and isinstance(total := self.streaming_usage.get("completion_tokens"), int)
-        ):
+        if not self._stream_aborted:
+            metrics.text_tokens = None
+            return
+        usage = self.streaming_usage or {}
+        details = usage.get("completion_tokens_details")
+        has_breakdown = any(
+            count is not None
+            for count in (
+                metrics.audio_tokens,
+                metrics.image_tokens,
+                metrics.video_tokens,
+                metrics.reasoning_tokens,
+            )
+        )
+        has_text_count = isinstance(usage.get("completion_tokens"), int) or (
+            isinstance(details, dict)
+            and isinstance(details.get("completion_tokens"), int)
+        )
+        total = usage.get("completion_tokens")
+        if has_breakdown and isinstance(total, int):
+            modality_tokens = sum(
+                count or 0
+                for count in (
+                    metrics.audio_tokens,
+                    metrics.image_tokens,
+                    metrics.video_tokens,
+                )
+            )
+            if modality_tokens > total:
+                raise ValueError(
+                    "[UNUSABLE_BACKEND_RESPONSE] output modality token counts "
+                    "exceed the reported total completion_tokens"
+                )
+            metrics.text_tokens = total - modality_tokens
+        elif not (has_breakdown and has_text_count):
+            metrics.text_tokens = None
+        if metrics.total_tokens is None and isinstance(total, int):
             metrics.unclassified_total_tokens = total
 
     def compile_streaming(
@@ -1128,7 +1158,6 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             if not (response.text or response.reasoning_text or response.tool_calls):
                 response.text = None
                 response.use_request_output_metrics = False
-                response.output_metrics.text_tokens = None
                 response.output_metrics.text_words = None
                 response.output_metrics.text_characters = None
                 self._preserve_aborted_audio_total(response)
