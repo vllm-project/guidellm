@@ -1137,6 +1137,95 @@ class TestWorkerProcessSessionCap:
         assert len(worker.turns_queue) == 1
         assert worker.messaging.get_calls == []
 
+    @staticmethod
+    def _suppress_schedule_cancel(monkeypatch, ready, release):
+        async def schedule(self, worker_index, target, settings, info):
+            if info.request_id == "sibling":
+                ready.set()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await release.wait()
+            return time.time()
+
+        monkeypatch.setattr(UsersStrategy, "resolve_dequeued_target_start", schedule)
+
+    @pytest.mark.regression
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "outcome", ["completed", "errored", "cancelled", "pending", "suppressed"]
+    )
+    async def test_parallel_branch_failure(self, outcome, monkeypatch):
+        """Each claimed sibling reports once and holds its slot until it exits.
+
+        ## WRITTEN BY AI ##
+        """
+        worker = self._users_worker(session_limit=1)
+        ids = ("fails", "sibling", "queued")
+        graph = ConversationGraph(
+            graph_id="branched",
+            nodes={k: ConversationNode(node_id=k, agent_id=k, request=k) for k in ids},
+            edges=[],
+            request_infos={k: RequestInfo(request_id=k, node_id=k) for k in ids},
+        )
+        worker.turns_queue.append(DAGExecutionState(graph))
+        ready, release = asyncio.Event(), asyncio.Event()
+        calls, results = [], []
+
+        async def resolve(request, info, history):
+            calls.append(request)
+            if request == "fails":
+                await ready.wait()
+                raise RuntimeError("first")
+            yield "partial", info
+            ready.set()
+            await release.wait()
+            if outcome == "errored":
+                raise RuntimeError("second")
+            yield "final", info
+
+        def record(item, timeout=None):
+            response, _, info = item
+            if info.status in {"completed", "errored", "cancelled"}:
+                results.append((info.request_id, info.status, response, info.error))
+            if info.request_id == "sibling" and outcome == "pending":
+                ready.set()
+
+        if outcome == "suppressed":
+            self._suppress_schedule_cancel(monkeypatch, ready, release)
+            outcome = "pending"
+
+        worker.backend.resolve = resolve
+        worker.messaging.put_sync = record
+        first = asyncio.create_task(worker._process_next_graph_node(time.time()))
+        target = time.time() + (60 if outcome == "pending" else 0)
+        sibling = asyncio.create_task(worker._process_next_graph_node(target))
+        try:
+            await asyncio.wait_for(first, 2)
+            if outcome != "pending":
+                assert worker._at_session_cap()
+            if outcome == "cancelled":
+                sibling.cancel()
+            release.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait_for(sibling, 2)
+            assert sibling.cancelled() == (outcome in {"pending", "cancelled"})
+        finally:
+            sibling.cancel()
+            await asyncio.gather(sibling, return_exceptions=True)
+
+        assert not worker.turns_queue
+        assert calls == (["fails"] if outcome == "pending" else ["fails", "sibling"])
+        status, response, error = {
+            "completed": ("completed", "final", None),
+            "errored": ("errored", "partial", "RuntimeError('second')"),
+            "cancelled": ("cancelled", "partial", "Request was cancelled"),
+            "pending": ("cancelled", None, "Request was cancelled"),
+        }[outcome]
+        assert sorted(results) == [
+            ("fails", "errored", None, "RuntimeError('first')"),
+            ("queued", "cancelled", None, "Request was cancelled"),
+            ("sibling", status, response, error),
+        ]
+
     @pytest.mark.regression
     @pytest.mark.asyncio
     async def test_new_graphs_gate_on_dataset_requeue_delay(self, users_worker):

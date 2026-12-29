@@ -583,4 +583,4 @@ For example, `--data kind=synthetic_text,prefix_tokens=50,prompt_tokens=100,outp
 Multi-turn benchmarking has additional characteristics to consider when compared to single-turn:
 
 - Expect high request-based metric variance due to the wide distribution of turn sizes
-- Any error will end the entire conversation (if one turn fails the rest of the conversation is canceled)
+- If a turn fails, GuideLLM cancels turns that have not reached the backend. Requests already dispatched report their own outcomes without starting further turns. The conversation keeps its session slot until those requests finish.
