@@ -304,6 +304,14 @@ class GoodputProfile(Profile):
                 )
                 return
 
+            if reason != "objectives_unmet_at_minimum":
+                logger.warning(
+                    "Goodput search stopped without establishing a passing "
+                    "concurrency ({}).",
+                    reason,
+                )
+                return
+
             logger.warning(
                 "Goodput search found no concurrency meeting attainment >= "
                 "{:.3f}; the objectives are not met even at a single stream "
