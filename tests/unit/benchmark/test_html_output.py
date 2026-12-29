@@ -404,7 +404,7 @@ def _benchmark_with_turns(measured, retained, errored=()):
     return benchmark
 
 
-def _turn_request(turn_index, latency_s):
+def _turn_request(turn_index, latency_s, itl_ms=10.0, output_tokens=4):
     """
     Build one successful request at the given turn position.
 
@@ -414,8 +414,9 @@ def _turn_request(turn_index, latency_s):
         turn_index,
         latency_s=latency_s,
         ttft_ms=100.0,
-        itl_ms=10.0,
+        itl_ms=itl_ms,
         prompt_tokens=100 * (turn_index + 1),
+        output_tokens=output_tokens,
         history_len=turn_index,
         start_time=10.0 + latency_s,
     )
@@ -491,21 +492,48 @@ def test_build_report_view_by_turn_blank_without_first_token_times():
 
 
 @pytest.mark.sanity
-def test_build_report_view_by_turn_blank_without_prompt_token_counts():
+def test_build_report_view_by_turn_weights_itl_by_output_tokens():
     """
-    Missing prompt token counts stay blank rather than becoming zero.
+    Inter-token latency percentiles weight each request by its output tokens.
 
     ## WRITTEN BY AI ##
     """
-    records = [_turn_request(0, 0.2), _turn_request(1, 0.4)]
-    for record in records:
-        record.input_metrics.text_tokens = None
+    records = [
+        _turn_request(0, 0.2),
+        _turn_request(1, 0.4, itl_ms=10.0, output_tokens=100),
+        _turn_request(1, 0.5, itl_ms=50.0, output_tokens=2),
+    ]
     benchmark = _benchmark_with_turns(records, records)
 
     rows = build_report_view(_report(benchmark))["by_turn"]
 
-    assert [row["prompt_tokens_median"] for row in rows] == [None, None]
-    assert [row["prompt_tokens_p95"] for row in rows] == [None, None]
+    # Without the weights this would be 50.
+    assert rows[1]["itl_p95_ms"] == pytest.approx(10.0)
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    ("prompt_tokens", "expected"),
+    [([None, None], None), ([100, None, None], 100.0), ([0, 0], 0.0)],
+    ids=["all-missing", "some-missing", "zero"],
+)
+def test_build_report_view_by_turn_prompt_tokens_skip_missing(prompt_tokens, expected):
+    """
+    Missing prompt token counts are left out and a real zero is kept.
+
+    ## WRITTEN BY AI ##
+    """
+    records = [_turn_request(0, 0.2)]
+    for position, count in enumerate(prompt_tokens):
+        record = _turn_request(1, 0.4 + position / 10)
+        record.input_metrics.text_tokens = count
+        records.append(record)
+    benchmark = _benchmark_with_turns(records, records)
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    assert rows[1]["prompt_tokens_median"] == expected
+    assert rows[1]["prompt_tokens_p95"] == expected
 
 
 @pytest.mark.sanity
@@ -548,24 +576,25 @@ def test_build_report_view_by_turn_counts_successful_requests_only():
 
 @pytest.mark.sanity
 @pytest.mark.parametrize(
-    ("retained_count", "has_note"), [(2, True), (4, False)], ids=["sampled", "all"]
+    "retained_indices",
+    [[0, 1], [0, 1, 4, 5], [0, 1, 2, 3]],
+    ids=["sampled", "sampled-with-warmup", "all"],
 )
-def test_build_report_view_by_turn_notes_when_records_were_dropped(
-    retained_count, has_note
-):
+def test_build_report_view_by_turn_notes_measured_requests(retained_indices):
     """
-    A sampled run says the curves include requests of any agent.
+    The note gives the measured request count whichever records were saved.
 
     ## WRITTEN BY AI ##
     """
-    records = [_turn_request(turn % 2, 0.2 + turn / 10) for turn in range(4)]
-    benchmark = _benchmark_with_turns(records, records[:retained_count])
+    # The last two are warmup: saved, but outside the measured set.
+    records = [_turn_request(turn % 2, 0.2 + turn / 10) for turn in range(6)]
+    benchmark = _benchmark_with_turns(
+        measured=records[:4], retained=[records[i] for i in retained_indices]
+    )
 
     note = build_report_view(_report(benchmark))["turn_note"]
 
-    assert bool(note) is has_note
-    if has_note:
-        assert "all 4 measured" in note
+    assert "all 4 measured" in note
 
 
 @pytest.mark.sanity

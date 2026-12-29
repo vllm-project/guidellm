@@ -200,7 +200,7 @@ def build_report_view(report: GenerativeBenchmarksReport) -> dict[str, Any]:
             turn_agents = turn_bundle["turn_agents"]
             turn_samples = turn_bundle["turn_samples"]
             note_parts: list[str] = []
-            # Set when a filter is shown or saved records were dropped.
+            # Set when a filter is shown or rows use compiled metrics.
             if turn_bundle["default_note"]:
                 note_parts.append(turn_bundle["default_note"])
             if len(benchmarks) > 1:
@@ -813,15 +813,14 @@ def _turn_rows_from_metrics(
         ttft = turn.time_to_first_token_ms.successful
         itl = turn.inter_token_latency_ms.successful
         prompt = turn.prompt_token_count.successful
-        # An empty distribution reports zero, and a missing prompt token count
-        # is compiled as zero. Show both as blank.
+        # An empty distribution reports zero, so show it as blank.
         rows.append(
             {
                 "turn_index": turn.turn_index,
                 "count": turn.request_totals.successful,
                 "history_len_median": _safe_median(history.get(turn.turn_index, [])),
-                "prompt_tokens_median": prompt.median or None,
-                "prompt_tokens_p95": prompt.percentiles.p95 or None,
+                "prompt_tokens_median": prompt.median if prompt.count else None,
+                "prompt_tokens_p95": prompt.percentiles.p95 if prompt.count else None,
                 "request_latency_p95_ms": _ms(latency.percentiles.p95),
                 "request_latency_p99_ms": _ms(latency.percentiles.p99),
                 "ttft_p95_ms": ttft.percentiles.p95 if ttft.count else None,
@@ -911,8 +910,6 @@ def _build_metrics_by_turn(
         default_note = (
             f"Turn curves use all {measured} measured successful requests, "
             "from any agent."
-            if total_successful < measured
-            else None
         )
     else:
         rows = _aggregate_turn_rows(default_samples)
