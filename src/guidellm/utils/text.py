@@ -152,29 +152,26 @@ def filter_text(
     :return: Filtered text substring between specified boundaries
     :raises ValueError: If filter indices are invalid or markers not found
     """
-    filter_start_index = -1
-    filter_end_index = -1
+    filter_start_index = 0
+    filter_end_index = len(text)
 
-    if filter_start and isinstance(filter_start, str):
-        filter_start_index = text.index(filter_start)
-    elif filter_start:
-        if not isinstance(filter_start, int):
+    if filter_start is not None:
+        if isinstance(filter_start, str):
+            filter_start_index = text.index(filter_start)
+        elif isinstance(filter_start, int):
+            filter_start_index = filter_start
+        else:
             raise ValueError(f"Invalid filter start index: {filter_start}")
-        filter_start_index = filter_start
 
-    if filter_end and isinstance(filter_end, str):
-        filter_end_index = text.index(filter_end)
-    elif filter_end:
-        if not isinstance(filter_end, int):
+    if filter_end is not None:
+        if isinstance(filter_end, str):
+            filter_end_index = text.index(filter_end)
+        elif isinstance(filter_end, int):
+            filter_end_index = filter_end
+        else:
             raise ValueError(f"Invalid filter end index: {filter_end}")
-        filter_end_index = filter_end
 
-    if filter_start_index > -1:
-        text = text[filter_start_index:]
-    if filter_end_index > -1:
-        text = text[:filter_end_index]
-
-    return text
+    return text[filter_start_index:filter_end_index]
 
 
 def clean_text(text: str) -> str:
