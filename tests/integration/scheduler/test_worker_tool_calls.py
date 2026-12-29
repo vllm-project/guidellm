@@ -10,6 +10,7 @@ simulates the streaming control flow of OpenAIHTTPBackend.
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from functools import wraps
 from multiprocessing import Barrier, Event
@@ -18,15 +19,20 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+from guidellm.backends.openai.http import OpenAIHTTPBackend
+from guidellm.benchmark.schemas.metrics import GenerativeMetrics
 from guidellm.scheduler import SynchronousStrategy, WorkerProcess
 from guidellm.schemas import (
     ConversationEdge,
     GenerationRequest,
     GenerativeConversationGraph,
     GenerativeConversationNode,
+    GenerativeRequestStats,
     RequestInfo,
     RequestSettings,
 )
+from guidellm.schemas.backends import OpenAIHTTPBackendArgs
+from guidellm.schemas.benchmark import GoodputSLO
 from guidellm.utils.messaging import InterProcessMessagingQueue
 
 
@@ -204,6 +210,76 @@ class TestWorkerMissingToolCallBehavior:
 
         for _, msg in workers:
             await msg.stop()
+
+    @pytest.mark.parametrize("endpoint", ["/v1/completions", "/v1/chat/completions"])
+    @pytest.mark.asyncio
+    async def test_abort_errors_and_cancels_following_turns(
+        self, make_worker, respx_mock, endpoint
+    ):
+        """Keep abort accounting and stop dependent turns. ## WRITTEN BY AI ##"""
+        choice = {"index": 0, "finish_reason": "abort"}
+        if endpoint.endswith("chat/completions"):
+            choice["delta"] = {"content": "partial"}
+        else:
+            choice["text"] = "partial"
+        events = [
+            {"id": "response-123", "choices": [choice]},
+            {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}},
+        ]
+        payload = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        route = respx_mock.post(f"http://test{endpoint}").respond(
+            content=payload + "data: [DONE]\n\n"
+        )
+        backend = OpenAIHTTPBackend(
+            OpenAIHTTPBackendArgs(
+                target="http://test",
+                model="test",
+                stream=True,
+                validate_backend=False,
+                request_format=endpoint,
+            )
+        )
+        worker, messaging = await make_worker(backend)
+        graph = _make_graph(num_turns=2, tool_call_turns=0)
+        await messaging.put(graph)
+        await worker._processing_startup()
+        updates = []
+        original_send = worker._send_update
+
+        def capture_send(status, response, request, request_info):
+            original_send(status, response, request, request_info)
+            updates.append((status, response, request_info))
+
+        worker._send_update = capture_send
+        try:
+            await worker._process_next_graph_node(target_start=time.time())
+        finally:
+            await backend.process_shutdown()
+        errors = [
+            (response, info)
+            for status, response, info in updates
+            if status == "errored"
+        ]
+        assert len(errors) == 1
+        response, info = errors[0]
+        assert response.response_id == "response-123"
+        assert response.output_metrics.total_tokens == 3
+        assert sum(status == "cancelled" for status, _, _ in updates) == 1
+        assert not any(status == "completed" for status, _, _ in updates)
+        assert route.call_count == 1
+        assert not worker.turns_queue
+        stats = GenerativeRequestStats(
+            request_id=info.request_id,
+            info=info,
+            input_metrics=response.input_metrics,
+            output_metrics=response.output_metrics,
+        )
+        attainment, determined, _, _, by_metric = GenerativeMetrics._compile_goodput(
+            GoodputSLO(e2el_ms=5000), [], [stats], time.time() - 10, time.time()
+        )
+        assert attainment == 0.0
+        assert determined == 1
+        assert by_metric["e2el_ms"].conforming_requests == 0
 
     @async_timeout(5.0)
     @pytest.mark.asyncio

@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from guidellm.backends.openai.request_handlers.common import (
+    StreamAbortedError,
     _check_streaming_error,
     _require_request_payload,
     _validate_text_response,
@@ -53,6 +54,7 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
         self.streaming_usage: dict[str, int | dict[str, int]] | None = None
         self.streaming_response_id: str | None = None
         self.response_metrics: VLLMRequestMetrics | None = None
+        self._stream_aborted = False
 
     @property
     def last_iteration_had_content(self) -> bool:
@@ -201,6 +203,9 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
         choices, usage = self.extract_choices_and_usage(data)
         choice = choices[0] if choices else {}
 
+        if choice.get("finish_reason") == "abort":
+            self._stream_aborted = True
+
         if choices and (text := choice.get("text")):
             self.streaming_texts.append(text)
             updated = True
@@ -234,6 +239,10 @@ class TextCompletionsRequestHandler(OpenAIRequestHandler):
 
     def post_validation(self, response: GenerationResponse) -> None:
         """Reject responses with no text, tool calls, or output tokens."""
+        if self._stream_aborted:
+            raise StreamAbortedError(
+                "[UNUSABLE_BACKEND_RESPONSE] stream ended with finish_reason='abort'"
+            )
         _validate_text_response(response)
 
     def extract_line_data(self, line: str) -> dict[str, Any] | None:

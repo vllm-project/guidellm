@@ -25,6 +25,7 @@ from guidellm.backends.openai.request_handlers import (
     OpenAIRequestHandler,
     OpenAIRequestHandlerFactory,
 )
+from guidellm.backends.openai.request_handlers.common import StreamAbortedError
 from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
@@ -454,7 +455,11 @@ class OpenAIHTTPBackend(Backend):
             else:
                 gen_response = await async_compiler(request, arguments)
 
-            request_handler.post_validation(gen_response)
+            try:
+                request_handler.post_validation(gen_response)
+            except StreamAbortedError:
+                yield gen_response, request_info
+                raise
             self._update_audio_response_timings(
                 gen_response,
                 request_info.timings,

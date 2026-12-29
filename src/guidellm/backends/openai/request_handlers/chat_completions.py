@@ -871,6 +871,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         for choice in choices:
             if choice.get("finish_reason") is not None:
                 self._stream_choice_finished = True
+            if choice.get("finish_reason") == "abort":
+                self._stream_aborted = True
             audio_parser = ModalityParserRegistry.create("audio")
             choice_updated, choice_had_content = self._process_streaming_choice(
                 data, choice, audio_parser
