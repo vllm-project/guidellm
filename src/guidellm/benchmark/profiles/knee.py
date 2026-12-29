@@ -91,12 +91,7 @@ class KneeProfile(Profile):
                     f"got {type(prev_benchmark).__name__}."
                 )
             self._benchmarks.append(prev_benchmark)
-            stopped = self._should_stop_escalating(prev_benchmark) or any(
-                action.stopping_scope == "all"
-                for action in (
-                    prev_benchmark.scheduler_state.end_processing_constraints.values()
-                )
-            )
+            stopped = self._should_stop_escalating(prev_benchmark)
 
         if self._initial is None and (
             stopped or len(self._benchmarks) == len(self._initial_streams)

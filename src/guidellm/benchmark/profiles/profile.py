@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Generator, MutableMapping, Sequence
+from itertools import chain
 from typing import Any, Generic, TypeVar
 
 from guidellm.benchmark.schemas import Benchmark
@@ -142,9 +143,8 @@ class Profile(ABC):
         """
         Check if a benchmark was terminated by a constraint with stopping_scope="all".
 
-        Inspects the scheduler state's end_queuing_constraints for any constraint
-        whose stopping_scope is "all", indicating the system could not handle the
-        load and escalation to subsequent rates/streams should halt.
+        Check both stages. A per-benchmark send limit can close the queue
+        before a constraint with scope "all" stops processing.
 
         :param prev_benchmark: Benchmark instance
         :return: True if escalation should stop, False otherwise
@@ -153,7 +153,10 @@ class Profile(ABC):
         if scheduler_state is None:
             return False
 
-        for name, action in scheduler_state.end_queuing_constraints.items():
+        for name, action in chain(
+            scheduler_state.end_queuing_constraints.items(),
+            scheduler_state.end_processing_constraints.items(),
+        ):
             if action.stopping_scope == "all":
                 logger.debug(
                     "Stopping rate escalation: constraint '{}' "

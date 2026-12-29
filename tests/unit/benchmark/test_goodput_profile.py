@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from pydantic import ValidationError
 
@@ -518,6 +520,51 @@ class TestGoodputSearch:
         assert profile.search.probes[0].aborted is True
         assert profile.search.best_passing_streams is None
         assert profile.search.stop_reason == "constraint_stopped_escalation"
+
+    @pytest.mark.regression
+    def test_global_stop_while_draining_is_not_a_passing_bound(self):
+        """
+        A local send limit may be reached before a global time limit.
+
+        ## WRITTEN BY AI ##
+        """
+        profile = _make_profile(initial_streams=8)
+        strategy = profile.next_strategy(None, None)
+        profile.completed_strategies.append(strategy)
+        benchmark = _make_benchmark(1.0, determined=40)
+        benchmark.scheduler_state.end_queuing_constraints = {
+            "max_requests": SchedulerUpdateAction(request_queuing="stop")
+        }
+        benchmark.scheduler_state.end_processing_constraints = {
+            "max_duration": SchedulerUpdateAction(
+                request_queuing="stop",
+                request_processing="stop_local",
+                stopping_scope="all",
+            )
+        }
+
+        assert profile.next_strategy(strategy, benchmark) is None
+        assert profile.search.probes[0].passed
+        assert profile.search.probes[0].aborted
+        assert profile.search.best_passing_streams is None
+        assert profile.search.stop_reason == "constraint_stopped_escalation"
+
+    @pytest.mark.regression
+    def test_probe_budget_does_not_imply_single_stream_failure(self):
+        """
+        Report the budget stop when the search never reached one stream.
+
+        ## WRITTEN BY AI ##
+        """
+        with patch("guidellm.benchmark.profiles.goodput.logger") as logger:
+            probed, search = _drive_search(knee=0, initial_streams=8, max_probes=1)
+
+        assert probed == [8]
+        assert search.best_passing_streams is None
+        template, *args = logger.warning.call_args.args
+        message = template.format(*args)
+        assert "max_probes_exhausted" in message
+        assert "single stream" not in message
 
     @pytest.mark.regression
     def test_unresolved_descent_is_reported_as_indeterminate(self):
