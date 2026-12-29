@@ -1058,7 +1058,7 @@ class GenerativeTurnMetrics(StandardBaseDict):
                     turn_predecessor_delay=predecessor_delay,
                     turn_scheduling_delay=scheduling_delay,
                     prompt_token_count=StatusDistributionSummary.from_values_function(
-                        function=lambda req: req.prompt_tokens or 0.0,
+                        function=lambda req: req.prompt_tokens,
                         successful=successful,
                         incomplete=incomplete,
                         errored=errored,

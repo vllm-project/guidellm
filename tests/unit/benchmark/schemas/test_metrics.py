@@ -2045,6 +2045,28 @@ class TestSchedulerMetricsGenerationDelayCompile:
             200.0, abs=0.1
         )
 
+    @pytest.mark.sanity
+    def test_turn_prompt_tokens_leave_out_missing_counts(self):
+        """
+        Skip requests without a prompt token count, as the run-level metric does.
+
+        ## WRITTEN BY AI ##
+        """
+        successful = _make_conversations(n_conversations=3, n_turns=2)
+        for req in successful[2:]:
+            req.input_metrics.text_tokens = None
+        metrics = GenerativeMetrics.compile(
+            _make_accumulator(
+                successful, SCHEDULE_BASE_TIME, SCHEDULE_BASE_TIME + 100.0
+            )
+        )
+
+        assert metrics.turns is not None
+        prompts = [turn.prompt_token_count.successful for turn in metrics.turns]
+        assert [prompt.count for prompt in prompts] == [1, 1]
+        assert [prompt.median for prompt in prompts] == [8.0, 16.0]
+        assert metrics.prompt_token_count.successful.count == 2
+
     @pytest.mark.regression
     def test_turns_partition_the_aggregate_distributions(self):
         """

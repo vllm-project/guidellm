@@ -18,6 +18,8 @@ from guidellm.benchmark.outputs.html import (
     render_html_report,
 )
 from guidellm.benchmark.schemas import GenerativeAudioMetricsSummary
+from guidellm.benchmark.schemas.accumulator import GenerativeRequestsAccumulator
+from guidellm.benchmark.schemas.metrics import GenerativeTurnMetrics
 from guidellm.benchmark.schemas.warnings import BenchmarkWarning
 from guidellm.scheduler import (
     AsyncConstantStrategy,
@@ -29,6 +31,7 @@ from guidellm.schemas import (
     GenerativeRequestStats,
     RequestInfo,
     RequestTimings,
+    StatusBreakdown,
     UsageMetrics,
 )
 from guidellm.schemas.backends import OpenAIWebSocketBackendArgs
@@ -361,6 +364,267 @@ def test_build_report_view_multi_turn():
     turn2_latency_ms = float(requests[4].request_latency) * 1000.0
     expected = DistributionSummary.from_values([turn2_latency_ms]).percentiles.p95
     assert view["by_turn"][2]["request_latency_p95_ms"] == expected
+
+
+def _benchmark_with_turns(measured, retained, errored=()):
+    """
+    Build per-turn metrics from ``measured`` and saved records from ``retained``.
+
+    ## WRITTEN BY AI ##
+    """
+    benchmark = _make_benchmark(
+        strategy=AsyncConstantStrategy(rate=1.0),
+        rps=1.5,
+        tps=30.0,
+        requests=retained,
+    )
+    benchmark.metrics.request_totals = StatusBreakdown(
+        successful=len(measured),
+        incomplete=0,
+        errored=len(errored),
+        total=len(measured) + len(errored),
+    )
+    completed = GenerativeRequestsAccumulator(requests_stats=list(measured))
+    failed = GenerativeRequestsAccumulator(requests_stats=list(errored))
+
+    def window(**event):
+        return (
+            completed.get_within_range(0.0, 100.0, **event),
+            [],
+            failed.get_within_range(0.0, 100.0, **event),
+        )
+
+    benchmark.metrics.turns = GenerativeTurnMetrics.compile_by_turn(
+        requests=window(),
+        first_token_requests=window(end_func=lambda req: req.first_token_iteration),
+        after_first_token_requests=window(
+            start_func=lambda req: req.first_token_iteration
+        ),
+    )
+    return benchmark
+
+
+def _turn_request(turn_index, latency_s, itl_ms=10.0, output_tokens=4):
+    """
+    Build one successful request at the given turn position.
+
+    ## WRITTEN BY AI ##
+    """
+    return _make_request(
+        turn_index,
+        latency_s=latency_s,
+        ttft_ms=100.0,
+        itl_ms=itl_ms,
+        prompt_tokens=100 * (turn_index + 1),
+        output_tokens=output_tokens,
+        history_len=turn_index,
+        start_time=10.0 + latency_s,
+    )
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    "retained_indices",
+    [
+        # sample_size keeps a subset, here none from turn 0
+        [2, 5],
+        # warmup requests are saved as records but are not measured
+        [0, 1, 2, 3, 4, 5, 6],
+        # only one turn survives sampling
+        [2],
+    ],
+    ids=["sampled", "warmup", "sampled-one-turn"],
+)
+def test_build_report_view_by_turn_uses_compiled_metrics(retained_indices):
+    """
+    Counts, latency and first-token times come from the measured requests.
+
+    History length still comes from the saved records.
+
+    ## WRITTEN BY AI ##
+    """
+    records = [
+        _turn_request(0, 0.2),
+        _turn_request(0, 0.3),
+        _turn_request(1, 0.4),
+        _turn_request(1, 0.5),
+        _turn_request(2, 0.6),
+        _turn_request(2, 0.7),
+        _turn_request(0, 9.0),  # warmup: saved, but outside the measured set
+    ]
+    benchmark = _benchmark_with_turns(
+        measured=records[:6], retained=[records[i] for i in retained_indices]
+    )
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    assert [row["turn_index"] for row in rows] == [0, 1, 2]
+    assert [row["count"] for row in rows] == [2, 2, 2]
+    for row, turn in zip(rows, benchmark.metrics.turns, strict=True):
+        latency = turn.request_latency.successful.percentiles
+        assert row["request_latency_p95_ms"] == latency.p95 * 1000.0
+        assert (
+            row["ttft_p99_ms"] == turn.time_to_first_token_ms.successful.percentiles.p99
+        )
+    assert rows[1]["history_len_median"] == 1.0
+    assert rows[1]["prompt_tokens_median"] == 200.0
+
+
+@pytest.mark.sanity
+def test_build_report_view_by_turn_blank_without_first_token_times():
+    """
+    A turn with no first-token timing is blank rather than zero.
+
+    ## WRITTEN BY AI ##
+    """
+    records = [_turn_request(0, 0.2), _turn_request(1, 0.4)]
+    timings = records[1].info.timings
+    timings.first_token_iteration = None
+    timings.first_output_token_iteration = None
+    timings.last_token_iteration = None
+    benchmark = _benchmark_with_turns(records, records)
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    assert rows[0]["ttft_p95_ms"] == pytest.approx(100.0)
+    for key in ("ttft_p95_ms", "ttft_p99_ms", "itl_p95_ms", "itl_p99_ms"):
+        assert rows[1][key] is None, key
+
+
+@pytest.mark.sanity
+def test_build_report_view_by_turn_weights_itl_by_output_tokens():
+    """
+    Inter-token latency percentiles weight each request by its output tokens.
+
+    ## WRITTEN BY AI ##
+    """
+    records = [
+        _turn_request(0, 0.2),
+        _turn_request(1, 0.4, itl_ms=10.0, output_tokens=100),
+        _turn_request(1, 0.5, itl_ms=50.0, output_tokens=2),
+    ]
+    benchmark = _benchmark_with_turns(records, records)
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    # Without the weights this would be 50.
+    assert rows[1]["itl_p95_ms"] == pytest.approx(10.0)
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    ("prompt_tokens", "expected"),
+    [([None, None], None), ([100, None, None], 100.0), ([0, 0], 0.0)],
+    ids=["all-missing", "some-missing", "zero"],
+)
+def test_build_report_view_by_turn_prompt_tokens_skip_missing(prompt_tokens, expected):
+    """
+    Missing prompt token counts are left out and a real zero is kept.
+
+    ## WRITTEN BY AI ##
+    """
+    records = [_turn_request(0, 0.2)]
+    for position, count in enumerate(prompt_tokens):
+        record = _turn_request(1, 0.4 + position / 10)
+        record.input_metrics.text_tokens = count
+        records.append(record)
+    benchmark = _benchmark_with_turns(records, records)
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    assert rows[1]["prompt_tokens_median"] == expected
+    assert rows[1]["prompt_tokens_p95"] == expected
+
+
+@pytest.mark.sanity
+def test_build_report_view_by_turn_counts_successful_requests_only():
+    """
+    Failed requests do not add rows or change values.
+
+    ## WRITTEN BY AI ##
+    """
+
+    def request(turn, scale, start):
+        return _make_request(
+            turn,
+            latency_s=0.2 * scale,
+            ttft_ms=100.0 * scale,
+            itl_ms=10.0 * scale,
+            prompt_tokens=100 * scale,
+            history_len=turn,
+            start_time=start,
+        )
+
+    ok = [request(turn, turn + 1, 10.0 + turn) for turn in (0, 1, 2)]
+    failed = [request(turn, 9, 20.0 + turn) for turn in (1, 3)]
+    benchmark = _benchmark_with_turns(ok, ok, failed)
+
+    rows = build_report_view(_report(benchmark))["by_turn"]
+
+    assert [row["turn_index"] for row in rows] == [0, 1, 2]
+    assert [row["count"] for row in rows] == [1, 1, 1]
+    for key, expected in {
+        "request_latency_p95_ms": [200.0, 400.0, 600.0],
+        "request_latency_p99_ms": [200.0, 400.0, 600.0],
+        "ttft_p95_ms": [100.0, 200.0, 300.0],
+        "itl_p95_ms": [10.0, 20.0, 30.0],
+        "prompt_tokens_median": [100.0, 200.0, 300.0],
+        "prompt_tokens_p95": [100.0, 200.0, 300.0],
+    }.items():
+        assert [row[key] for row in rows] == pytest.approx(expected), key
+
+
+@pytest.mark.sanity
+@pytest.mark.parametrize(
+    "retained_indices",
+    [[0, 1], [0, 1, 4, 5], [0, 1, 2, 3]],
+    ids=["sampled", "sampled-with-warmup", "all"],
+)
+def test_build_report_view_by_turn_notes_measured_requests(retained_indices):
+    """
+    The note gives the measured request count whichever records were saved.
+
+    ## WRITTEN BY AI ##
+    """
+    # The last two are warmup: saved, but outside the measured set.
+    records = [_turn_request(turn % 2, 0.2 + turn / 10) for turn in range(6)]
+    benchmark = _benchmark_with_turns(
+        measured=records[:4], retained=[records[i] for i in retained_indices]
+    )
+
+    note = build_report_view(_report(benchmark))["turn_note"]
+
+    assert "all 4 measured" in note
+
+
+@pytest.mark.sanity
+def test_build_report_view_by_turn_kept_when_only_subagents_have_turns():
+    """
+    Single-turn parents with multi-turn sub-agents still show the By turn section.
+
+    ## WRITTEN BY AI ##
+    """
+    requests = [
+        _make_request(
+            turn_index,
+            latency_s=0.2,
+            ttft_ms=100.0,
+            itl_ms=10.0,
+            prompt_tokens=50,
+            history_len=turn_index,
+            start_time=10.0 + position,
+            agent_id=agent_id,
+        )
+        for position, (turn_index, agent_id) in enumerate(
+            [(0, "default"), (0, "worker"), (1, "worker")]
+        )
+    ]
+    benchmark = _benchmark_with_turns(measured=requests, retained=requests)
+
+    view = build_report_view(_report(benchmark))
+
+    assert view["turn_samples"] is not None
+    assert [row["turn_index"] for row in view["by_turn"]] == [0]
 
 
 @pytest.mark.sanity
