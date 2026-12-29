@@ -871,6 +871,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         for choice in choices:
             if choice.get("finish_reason") is not None:
                 self._stream_choice_finished = True
+            if choice.get("finish_reason") == "abort":
+                self._stream_aborted = True
             audio_parser = ModalityParserRegistry.create("audio")
             choice_updated, choice_had_content = self._process_streaming_choice(
                 data, choice, audio_parser
@@ -1073,6 +1075,44 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             and (transcript := "".join(parts))
         ]
 
+    def _preserve_aborted_audio_total(self, response: GenerationResponse) -> None:
+        metrics = response.output_metrics
+        if not self._stream_aborted:
+            metrics.text_tokens = None
+            return
+        usage = self.streaming_usage or {}
+        details = usage.get("completion_tokens_details")
+        has_breakdown = any(
+            count is not None
+            for count in (
+                metrics.audio_tokens,
+                metrics.image_tokens,
+                metrics.video_tokens,
+                metrics.reasoning_tokens,
+            )
+        )
+        has_text_count = isinstance(usage.get("completion_tokens"), int) or (
+            isinstance(details, dict)
+            and isinstance(details.get("completion_tokens"), int)
+        )
+        total = usage.get("completion_tokens")
+        if has_breakdown and isinstance(total, int):
+            modality_tokens = sum(
+                count or 0
+                for count in (
+                    metrics.audio_tokens,
+                    metrics.image_tokens,
+                    metrics.video_tokens,
+                )
+            )
+            metrics.text_tokens = (
+                total - modality_tokens if modality_tokens <= total else None
+            )
+        elif not (has_breakdown and has_text_count):
+            metrics.text_tokens = None
+        if metrics.total_tokens is None and isinstance(total, int):
+            metrics.unclassified_total_tokens = total
+
     def compile_streaming(
         self, request: GenerationRequest, arguments: GenerationRequestArguments
     ) -> GenerationResponse:
@@ -1115,9 +1155,9 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             if not (response.text or response.reasoning_text or response.tool_calls):
                 response.text = None
                 response.use_request_output_metrics = False
-                response.output_metrics.text_tokens = None
                 response.output_metrics.text_words = None
                 response.output_metrics.text_characters = None
+                self._preserve_aborted_audio_total(response)
 
         if self._transport_complete and self._stream_protocol_complete:
             by_choice: dict[int, list[tuple[dict[str, Any], float | None]]] = {}
@@ -1179,6 +1219,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         :return: None.
         :raises ValueError: If an audio stream ended without both protocol markers.
         """
+        if self._stream_aborted:
+            super().post_validation(response)
         has_audio_output = any(
             item.get("modality") == "audio" for item in (response.output_media or [])
         )

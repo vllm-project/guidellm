@@ -16,6 +16,7 @@ from guidellm.backends.openai.request_handlers.audio import AudioRequestHandler
 from guidellm.backends.openai.request_handlers.chat_completions import (
     ChatCompletionsRequestHandler,
 )
+from guidellm.backends.openai.request_handlers.common import StreamAbortedError
 from guidellm.backends.openai.request_handlers.completions import (
     TextCompletionsRequestHandler,
 )
@@ -26,6 +27,7 @@ from guidellm.schemas import (
     GenerationRequestArguments,
     GenerationResponse,
     GenerativeConversationGraph,
+    RequestInfo,
     ToolCall,
     ToolCallFunction,
     UsageMetrics,
@@ -39,6 +41,35 @@ class TestChatCompletionsRequestHandler:
 
     ### WRITTEN BY AI ###
     """
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize("finish_reason", ["abort", "stop", "length"])
+    def test_stream_finish_reason_preserves_usage_and_id(self, finish_reason):
+        """Keep metadata and reject abort. ## WRITTEN BY AI ##"""
+        handler = ChatCompletionsRequestHandler()
+        choice = {
+            "index": 0,
+            "finish_reason": finish_reason,
+            "delta": {"content": "partial"},
+        }
+        for event in (
+            {"id": "response-123", "choices": [choice]},
+            {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3}},
+        ):
+            handler.add_streaming_line(f"data: {json.dumps(event)}")
+        handler.add_streaming_line("data: [DONE]")
+        response = handler.compile_streaming(
+            GenerationRequest(), GenerationRequestArguments()
+        )
+        assert response.response_id == "response-123"
+        assert response.text == "partial"
+        assert response.input_metrics.total_tokens == 12
+        assert response.output_metrics.total_tokens == 3
+        if finish_reason == "abort":
+            with pytest.raises(StreamAbortedError, match="abort"):
+                handler.post_validation(response)
+        else:
+            handler.post_validation(response)
 
     @pytest.mark.regression
     @pytest.mark.parametrize("indices", [[0, 1], [1], [0, 0]])
@@ -2582,6 +2613,143 @@ def test_chat_stream_preserves_interleaved_partial_tool_arguments():
 
 class TestChatAudioOutput:
     """Regression coverage for audio emitted by chat completions."""
+
+    @pytest.mark.regression
+    @pytest.mark.parametrize(
+        ("usage", "expected_total", "expected_unclassified", "expected_text"),
+        [
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {"completion_tokens": 0},
+                },
+                3,
+                3,
+                None,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {"audio_tokens": 0},
+                },
+                3,
+                None,
+                3,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {
+                        "audio_tokens": 0,
+                        "reasoning_tokens": 3,
+                    },
+                },
+                3,
+                None,
+                3,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {
+                        "audio_tokens": 1,
+                        "reasoning_tokens": 2,
+                    },
+                },
+                3,
+                None,
+                2,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {"audio_tokens": 3},
+                },
+                3,
+                None,
+                0,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {
+                        "completion_tokens": 0,
+                        "audio_tokens": 1,
+                        "reasoning_tokens": 2,
+                    },
+                },
+                3,
+                None,
+                2,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {"audio_tokens": 4},
+                },
+                4,
+                None,
+                None,
+            ),
+            (
+                {
+                    "completion_tokens": 3,
+                    "completion_tokens_details": {
+                        "completion_tokens": 0,
+                        "audio_tokens": 4,
+                    },
+                },
+                4,
+                None,
+                None,
+            ),
+            ({"prompt_tokens": 12}, None, None, None),
+        ],
+    )
+    def test_aborted_audio_uses_original_total_only_without_breakdown(
+        self, usage, expected_total, expected_unclassified, expected_text
+    ):
+        """Use the reported total only without a breakdown. ## WRITTEN BY AI ##"""
+        handler = ChatCompletionsRequestHandler()
+        request = GenerationRequest(columns={"text_column": ["Speak."]})
+        arguments = handler.format(
+            request,
+            stream=True,
+            extras=GenerationRequestArguments(body={"modalities": ["audio"]}),
+        )
+        audio = mock_wav(mock_pcm16(sample_rate=16000, seconds=0.1))
+        events = [
+            {
+                "id": "audio-response",
+                "modality": "audio",
+                "choices": [
+                    {"index": 0, "delta": {"content": base64.b64encode(audio).decode()}}
+                ],
+            },
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "abort"}]},
+            {"choices": [], "usage": {"prompt_tokens": 12, **usage}},
+        ]
+        for event in events:
+            handler.add_streaming_line(f"data: {json.dumps(event)}")
+        handler.mark_stream_complete()
+        response = handler.compile_streaming(request, arguments)
+        assert response.response_id == "audio-response"
+        assert response.input_metrics.total_tokens == 12
+        assert response.output_metrics.total_tokens == expected_total
+        assert (
+            response.output_metrics.unclassified_total_tokens == expected_unclassified
+        )
+        assert response.output_metrics.text_tokens == expected_text
+        details = usage.get("completion_tokens_details", {})
+        assert response.output_metrics.audio_tokens == details.get("audio_tokens")
+        assert response.output_metrics.reasoning_tokens == details.get(
+            "reasoning_tokens"
+        )
+        info = RequestInfo(request_id=request.request_id, status="errored")
+        stats = response.compile_stats(request, info)
+        assert stats.output_tokens == expected_total
+        with pytest.raises(StreamAbortedError, match="abort"):
+            handler.post_validation(response)
 
     def test_non_streaming_audio_is_collected_from_single_choice(
         self, generation_request

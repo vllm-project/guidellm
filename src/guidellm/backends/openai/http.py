@@ -25,6 +25,7 @@ from guidellm.backends.openai.request_handlers import (
     OpenAIRequestHandler,
     OpenAIRequestHandlerFactory,
 )
+from guidellm.backends.openai.request_handlers.common import StreamAbortedError
 from guidellm.schemas import (
     GenerationRequest,
     GenerationRequestArguments,
@@ -205,12 +206,16 @@ class OpenAIHTTPBackend(Backend):
         Handles request formatting, timing tracking, API communication, and
         response parsing with streaming support.
 
+        An aborted completion stream yields its partial response for accounting
+        before raising ``StreamAbortedError``. Consumers must exhaust the
+        iterator to determine whether the request succeeded.
+
         :param request: Generation request with content and parameters
         :param request_info: Request tracking info updated with timing metadata
         :param history: Conversation history (currently not supported)
         :raises NotImplementedError: If history is provided
         :raises RuntimeError: If backend is not initialized
-        :raises ValueError: If request type is unsupported
+        :raises ValueError: If request type is unsupported or the stream aborted
         :yields: Tuples of (response, updated_request_info) as generation progresses
         """
         if self._async_client is None:
@@ -454,12 +459,16 @@ class OpenAIHTTPBackend(Backend):
             else:
                 gen_response = await async_compiler(request, arguments)
 
-            request_handler.post_validation(gen_response)
             self._update_audio_response_timings(
                 gen_response,
                 request_info.timings,
                 request_handler,
             )
+            try:
+                request_handler.post_validation(gen_response)
+            except StreamAbortedError:
+                yield gen_response, request_info
+                raise
             self._check_tool_call_expectations(request, gen_response)
             yield gen_response, request_info
         except asyncio.CancelledError as err:

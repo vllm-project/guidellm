@@ -15,6 +15,10 @@ from guidellm.schemas import (
 )
 
 
+class StreamAbortedError(ValueError):
+    """A completed stream contains an explicitly aborted choice."""
+
+
 def _check_streaming_error(data: Any) -> None:
     """Raise when a streaming SSE payload conveys a server-side error.
 
