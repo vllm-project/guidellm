@@ -1359,6 +1359,127 @@ class TestChatCompletionsRequestHandler:
         assert response.output_metrics.tool_call_count == 2
 
     @pytest.mark.sanity
+    def test_streaming_tool_calls_missing_index(
+        self, valid_instances, generation_request
+    ):
+        """
+        Test streaming tool_calls deltas without an ``index`` field fall back to
+        their position in the ``tool_calls`` array instead of raising KeyError.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        arguments = instance.format(generation_request)
+
+        lines = [
+            (
+                'data: {"id": "chatcmpl-noindex", "choices": [{"delta": {"tool_calls": '
+                '[{"id": "call_1", "type": "function", '
+                '"function": {"name": "get_weather", "arguments": "{\\"loc"}}]}}], '
+                '"usage": {}}'
+            ),
+            (
+                'data: {"choices": [{"delta": {"tool_calls": '
+                '[{"function": {"arguments": "ation\\": \\"SF\\"}"}}]}}], '
+                '"usage": {"prompt_tokens": 10, "completion_tokens": 12}}'
+            ),
+            "data: [DONE]",
+        ]
+
+        for line in lines:
+            result = instance.add_streaming_line(line)
+            if result is None:
+                break
+
+        response = instance.compile_streaming(generation_request, arguments)
+
+        assert response.tool_calls is not None
+        assert len(response.tool_calls) == 1
+        assert response.tool_calls[0].id == "call_1"
+        assert response.tool_calls[0].type == "function"
+        assert response.tool_calls[0].function.name == "get_weather"
+        assert response.tool_calls[0].function.arguments == '{"location": "SF"}'
+        assert response.output_metrics.tool_call_count == 1
+
+    @pytest.mark.sanity
+    def test_streaming_tool_calls_missing_index_separate_chunks(
+        self, valid_instances, generation_request
+    ):
+        """
+        Test tool calls streamed one per chunk without an ``index`` field stay
+        separate, and that id-less chunks continue the most recent call.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        arguments = instance.format(generation_request)
+
+        deltas = [
+            {"id": "call_1", "function": {"name": "first", "arguments": '{"x":'}},
+            {"function": {"arguments": " 1}"}},
+            {"id": "call_2", "function": {"name": "second", "arguments": '{"y":'}},
+            {"function": {"arguments": " 2}"}},
+        ]
+        for tc_delta in deltas:
+            chunk = {"choices": [{"delta": {"tool_calls": [tc_delta]}}], "usage": {}}
+            instance.add_streaming_line(f"data: {json.dumps(chunk)}")
+
+        response = instance.compile_streaming(generation_request, arguments)
+
+        assert response.tool_calls is not None
+        assert [
+            (call.id, call.function.name, call.function.arguments)
+            for call in response.tool_calls
+        ] == [
+            ("call_1", "first", '{"x": 1}'),
+            ("call_2", "second", '{"y": 2}'),
+        ]
+
+    @pytest.mark.sanity
+    def test_streaming_tool_calls_null_fields(
+        self, valid_instances, generation_request
+    ):
+        """
+        Test streaming tool_calls deltas with explicit null ``index``, ``id``,
+        ``type``, and ``function`` fields do not raise ValidationError or
+        AttributeError.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        arguments = instance.format(generation_request)
+
+        lines = [
+            (
+                'data: {"id": "chatcmpl-nulls", "choices": [{"delta": {"tool_calls": '
+                '[{"index": null, "id": null, "type": null, "function": null}]}}], '
+                '"usage": {}}'
+            ),
+            (
+                'data: {"choices": [{"delta": {"tool_calls": '
+                '[{"index": 0, "id": "call_null", "type": null, '
+                '"function": {"name": "lookup", "arguments": "{\\"k\\": 1}"}}]}}], '
+                '"usage": {"prompt_tokens": 5, "completion_tokens": 7}}'
+            ),
+            "data: [DONE]",
+        ]
+
+        for line in lines:
+            result = instance.add_streaming_line(line)
+            if result is None:
+                break
+
+        response = instance.compile_streaming(generation_request, arguments)
+
+        assert response.tool_calls is not None
+        assert len(response.tool_calls) == 1
+        assert response.tool_calls[0].id == "call_null"
+        assert response.tool_calls[0].type == "function"
+        assert response.tool_calls[0].function.name == "lookup"
+        assert response.tool_calls[0].function.arguments == '{"k": 1}'
+        assert response.output_metrics.tool_call_count == 1
+
+    @pytest.mark.sanity
     def test_streaming_text_preferred_over_tool_calls(
         self, valid_instances, generation_request
     ):
