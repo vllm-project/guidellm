@@ -1402,6 +1402,40 @@ class TestChatCompletionsRequestHandler:
         assert response.output_metrics.tool_call_count == 1
 
     @pytest.mark.sanity
+    def test_streaming_tool_calls_missing_index_separate_chunks(
+        self, valid_instances, generation_request
+    ):
+        """
+        Test tool calls streamed one per chunk without an ``index`` field stay
+        separate, and that id-less chunks continue the most recent call.
+
+        ## WRITTEN BY AI ##
+        """
+        instance = valid_instances
+        arguments = instance.format(generation_request)
+
+        deltas = [
+            {"id": "call_1", "function": {"name": "first", "arguments": '{"x":'}},
+            {"function": {"arguments": " 1}"}},
+            {"id": "call_2", "function": {"name": "second", "arguments": '{"y":'}},
+            {"function": {"arguments": " 2}"}},
+        ]
+        for tc_delta in deltas:
+            chunk = {"choices": [{"delta": {"tool_calls": [tc_delta]}}], "usage": {}}
+            instance.add_streaming_line(f"data: {json.dumps(chunk)}")
+
+        response = instance.compile_streaming(generation_request, arguments)
+
+        assert response.tool_calls is not None
+        assert [
+            (call.id, call.function.name, call.function.arguments)
+            for call in response.tool_calls
+        ] == [
+            ("call_1", "first", '{"x": 1}'),
+            ("call_2", "second", '{"y": 2}'),
+        ]
+
+    @pytest.mark.sanity
     def test_streaming_tool_calls_null_fields(
         self, valid_instances, generation_request
     ):

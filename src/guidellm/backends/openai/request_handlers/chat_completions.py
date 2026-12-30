@@ -917,8 +917,15 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         # across multiple chunks; we reassemble by ``index``.
         # ``tool_calls`` could be either missing or ``null`` in the delta
         # (some OpenAI-compatible servers emit this), handle both cases
-        for position, tc_delta in enumerate(delta.get("tool_calls") or []):
-            self._accumulate_tool_call_delta(tc_delta, default_index=position)
+        tool_call_deltas = delta.get("tool_calls") or []
+        for position, tc_delta in enumerate(tool_call_deltas):
+            # Without an index, a lone delta continues the most recent tool call
+            default_index = (
+                max(self.streaming_tool_calls, default=0)
+                if len(tool_call_deltas) == 1
+                else position
+            )
+            self._accumulate_tool_call_delta(tc_delta, default_index=default_index)
             updated = True
             had_content = True
 
@@ -1016,8 +1023,21 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         :param default_index: Fallback index when ``tc_delta`` omits
             ``index`` or sets it to ``None``.
         """
-        raw_idx = tc_delta.get("index")
-        idx = default_index if raw_idx is None else raw_idx
+        idx = tc_delta.get("index")
+        if idx is None:
+            idx = default_index
+            call_id = tc_delta.get("id")
+            current = self.streaming_tool_calls.get(idx)
+            if call_id and current and current.id and current.id != call_id:
+                # A new id without an index starts another call
+                idx = next(
+                    (
+                        k
+                        for k, v in self.streaming_tool_calls.items()
+                        if v.id == call_id
+                    ),
+                    max(self.streaming_tool_calls) + 1,
+                )
 
         if idx not in self.streaming_tool_calls:
             self.streaming_tool_calls[idx] = ToolCall(
