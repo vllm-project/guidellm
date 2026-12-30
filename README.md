@@ -154,6 +154,8 @@ GuideLLM supports HuggingFace datasets, local files, and synthetic data. This ex
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=30 \
   --data kind=huggingface,source=abisee/cnn_dailymail,load_kwargs.name=3.0.0 \
   --data-column-mapper kind=generative_column_mapper,column_mappings.text_column=article
 ```
@@ -176,6 +178,8 @@ You can benchmark chat completions, text completions, or other supported request
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/chat/completions \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=30 \
   --data kind=json_file,path=path/to/data.json
 ```
 

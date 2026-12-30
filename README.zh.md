@@ -154,6 +154,8 @@ GuideLLM 支持载入 Hugging Face 数据集、本地结构化文件以及动态
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000 \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=30 \
   --data kind=huggingface,source=abisee/cnn_dailymail,load_kwargs.name=3.0.0 \
   --data-column-mapper kind=generative_column_mapper,column_mappings.text_column=article
 ```
@@ -176,6 +178,8 @@ GuideLLM 能够在运行时动态合成图像与简短视频，因此用户无�
 ```bash
 guidellm run \
   --backend kind=openai_http,target=http://localhost:8000,request_format=/v1/chat/completions \
+  --profile kind=sweep \
+  --constraint kind=max_duration,seconds=30 \
   --data kind=json_file,path=path/to/data.json
 ```
 
