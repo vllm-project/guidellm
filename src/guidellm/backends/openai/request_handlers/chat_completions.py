@@ -917,8 +917,8 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
         # across multiple chunks; we reassemble by ``index``.
         # ``tool_calls`` could be either missing or ``null`` in the delta
         # (some OpenAI-compatible servers emit this), handle both cases
-        for tc_delta in delta.get("tool_calls") or []:
-            self._accumulate_tool_call_delta(tc_delta)
+        for position, tc_delta in enumerate(delta.get("tool_calls") or []):
+            self._accumulate_tool_call_delta(tc_delta, default_index=position)
             updated = True
             had_content = True
 
@@ -1001,27 +1001,33 @@ class ChatCompletionsRequestHandler(TextCompletionsRequestHandler):
             _apply_audio_metadata(audio_item, choice.get("audio_metadata"))
             self._append_streaming_media_item(index, audio_item)
 
-    def _accumulate_tool_call_delta(self, tc_delta: dict[str, Any]) -> None:
+    def _accumulate_tool_call_delta(
+        self, tc_delta: dict[str, Any], default_index: int = 0
+    ) -> None:
         """Merge a single streaming tool_call delta into accumulated state.
 
         Each tool call is split across multiple SSE chunks.  This method
         creates or updates the :class:`ToolCall` entry keyed by the
-        delta's ``index`` field.
+        delta's ``index`` field (falling back to ``default_index`` when
+        ``index`` is omitted or ``None``).
 
         :param tc_delta: A single element from the ``tool_calls`` array in a
             streaming chat completion delta.
+        :param default_index: Fallback index when ``tc_delta`` omits
+            ``index`` or sets it to ``None``.
         """
-        idx = tc_delta["index"]
+        raw_idx = tc_delta.get("index")
+        idx = default_index if raw_idx is None else raw_idx
 
         if idx not in self.streaming_tool_calls:
             self.streaming_tool_calls[idx] = ToolCall(
-                id=tc_delta.get("id", ""),
-                type=tc_delta.get("type", "function"),
+                id=tc_delta.get("id") or "",
+                type=tc_delta.get("type") or "function",
             )
             self.streaming_tool_call_arguments[idx] = []
 
         tc = self.streaming_tool_calls[idx]
-        fn_delta = tc_delta.get("function", {})
+        fn_delta = tc_delta.get("function") or {}
 
         if fn_id := tc_delta.get("id"):
             tc.id = fn_id
