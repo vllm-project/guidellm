@@ -78,6 +78,8 @@ dependencies = [
     "tabulate",
     "transformers",
     "uvloop>=0.18",
+    "msgpack",
+    "msgspec",
     "torch",
     "more-itertools>=10.8.0",
     "typing-extensions>=4.15.0",
@@ -86,11 +88,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # Meta Extras
-all = ["guidellm[perf,tokenizers,audio,vision,plot]"]
-recommended = ["guidellm[perf,tokenizers]"]
+all = ["guidellm[tokenizers,audio,vision,plot]"]
+recommended = ["guidellm[tokenizers]"]
 # Feature Extras
 plot = ["matplotlib>=3.10.9"]
-perf = ["orjson", "msgpack", "msgspec", "uvloop"]
 tokenizers = ["tiktoken", "blobfile", "mistral-common"]
 audio = [
     # Version with stable aarch64 CPU-only wheels
