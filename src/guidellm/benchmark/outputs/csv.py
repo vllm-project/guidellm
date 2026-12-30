@@ -161,18 +161,30 @@ class GenerativeBenchmarkerCSV(GenerativeBenchmarkerOutput):
                 self._add_scheduler_info(benchmark, benchmark_headers, benchmark_values)
                 self._add_runtime_info(report, benchmark_headers, benchmark_values)
                 self._add_warnings(benchmark, benchmark_headers, benchmark_values)
-                self._add_interval_columns(
-                    benchmark, benchmark_headers, benchmark_values
-                )
-
                 all_headers.append(benchmark_headers)
                 all_values.append(benchmark_values)
 
             headers, data_rows = self._align_columns(all_headers, all_values)
 
-            self._write_multirow_header(writer, headers)
-            for row in data_rows:
-                writer.writerow(row)
+            # A later run can introduce metrics, so align the interval section
+            # separately to keep it after every run's metric columns.
+            all_headers = []
+            all_values = []
+            for benchmark in report.benchmarks:
+                benchmark_headers = []
+                benchmark_values = []
+                self._add_interval_columns(
+                    benchmark, benchmark_headers, benchmark_values
+                )
+                all_headers.append(benchmark_headers)
+                all_values.append(benchmark_values)
+
+            interval_headers, interval_rows = self._align_columns(
+                all_headers, all_values
+            )
+            self._write_multirow_header(writer, headers + interval_headers)
+            for row, intervals in zip(data_rows, interval_rows, strict=True):
+                writer.writerow(row + intervals)
 
         return output_path
 
