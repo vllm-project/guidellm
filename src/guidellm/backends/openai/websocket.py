@@ -160,7 +160,7 @@ class OpenAIWebSocketBackend(Backend):
         self._resolved_model = (arguments.model or "").strip()
         self.validate_backend: dict[str, Any] | None = resolve_validate_kwargs(
             arguments.validate_backend,
-            self._args.target,
+            self._http_target(),
             _WS_API_ROUTES,
         )
         self._in_process = False
@@ -202,16 +202,26 @@ class OpenAIWebSocketBackend(Backend):
         )
         return urlparse(raw)
 
+    def _http_target(self) -> str:
+        """Build ``http://`` or ``https://`` base URL for HTTP endpoints."""
+        parsed = self._parsed_target()
+        if not parsed.netloc:
+            return self._args.target
+        http_scheme = "https" if parsed.scheme in ("https", "wss") else "http"
+        base_path = parsed.path.rstrip("/")
+        return f"{http_scheme}://{parsed.netloc}{base_path}"
+
     def _ws_url(self) -> str:
         """Build ``ws://`` or ``wss://`` URL including :attr:`websocket_path`."""
         parsed = self._parsed_target()
         if not parsed.netloc:
             raise ValueError(f"Invalid target URL for WebSocket: {self._args.target!r}")
         ws_scheme = "wss" if parsed.scheme in ("https", "wss") else "ws"
+        base_path = parsed.path.rstrip("/")
         path = self.websocket_path
         if not path.startswith("/"):
             path = f"/{path}"
-        return f"{ws_scheme}://{parsed.netloc}{path}"
+        return f"{ws_scheme}://{parsed.netloc}{base_path}{path}"
 
     def _ssl_context(self) -> ssl.SSLContext | None:
         """TLS context for secure WebSockets; ``None`` when using plain ``ws``."""
@@ -299,7 +309,7 @@ class OpenAIWebSocketBackend(Backend):
         """
         if self._async_client is None:
             raise RuntimeError("Backend not started up for process.")
-        target = f"{self._args.target}/v1/models"
+        target = f"{self._http_target()}/v1/models"
         response = await self._async_client.get(
             target, headers=build_headers(self._args.api_key)
         )

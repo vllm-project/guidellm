@@ -881,3 +881,65 @@ def test_info_and_json_dump_mask_probe_auth_cookies_and_param_forms() -> None:
     assert be.validate_backend is not None
     assert be.validate_backend["auth"] == ("user", "auth-secret")
     assert be.validate_backend["cookies"] == {"session": "cookie-secret"}
+
+
+@pytest.mark.regression
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "expected_http_base"),
+    [
+        ("ws://127.0.0.1:9", "http://127.0.0.1:9"),
+        ("wss://127.0.0.1:9", "https://127.0.0.1:9"),
+        ("127.0.0.1:9", "http://127.0.0.1:9"),
+        ("ws://127.0.0.1:9/proxy", "http://127.0.0.1:9/proxy"),
+        ("wss://127.0.0.1:9/proxy", "https://127.0.0.1:9/proxy"),
+        ("127.0.0.1:9/proxy", "http://127.0.0.1:9/proxy"),
+        ("http://127.0.0.1:9/proxy", "http://127.0.0.1:9/proxy"),
+        ("https://127.0.0.1:9/proxy", "https://127.0.0.1:9/proxy"),
+    ],
+)
+async def test_http_endpoints_normalize_ws_wss_and_schemeless_targets(
+    respx_mock: httpx2_respx.Router,
+    target: str,
+    expected_http_base: str,
+) -> None:
+    """Validate and available_models use HTTP(S) URLs for ws/wss/schemeless targets.
+
+    ## WRITTEN BY AI ##
+    """
+    respx_mock.route(url=f"{expected_http_base}/health").respond(status_code=200)
+    respx_mock.route(url=f"{expected_http_base}/v1/models").respond(
+        json={"data": [{"id": "m1"}]}
+    )
+    be = _make_ws_backend(target=target, validate_backend=True)
+    assert be.validate_backend is not None
+    assert be.validate_backend["url"] == f"{expected_http_base}/health"
+
+    await be.process_startup()
+    await be.validate()
+    assert await be.available_models() == ["m1"]
+    await be.process_shutdown()
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    ("target", "expected_ws_url"),
+    [
+        ("http://127.0.0.1:8000", "ws://127.0.0.1:8000/v1/realtime"),
+        ("http://127.0.0.1:8000/proxy", "ws://127.0.0.1:8000/proxy/v1/realtime"),
+        ("https://127.0.0.1:8000/proxy", "wss://127.0.0.1:8000/proxy/v1/realtime"),
+        ("ws://127.0.0.1:8000/proxy", "ws://127.0.0.1:8000/proxy/v1/realtime"),
+        ("wss://127.0.0.1:8000/proxy", "wss://127.0.0.1:8000/proxy/v1/realtime"),
+        ("127.0.0.1:8000/proxy", "ws://127.0.0.1:8000/proxy/v1/realtime"),
+    ],
+)
+def test_ws_url_preserves_target_base_path(
+    target: str,
+    expected_ws_url: str,
+) -> None:
+    """_ws_url preserves any base path prefix from target before websocket_path.
+
+    ## WRITTEN BY AI ##
+    """
+    be = _make_ws_backend(target=target, validate_backend=False)
+    assert be._ws_url() == expected_ws_url
