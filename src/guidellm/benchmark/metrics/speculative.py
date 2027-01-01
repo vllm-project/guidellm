@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -130,6 +131,20 @@ def _request_counts(
     )
     if raw is None:
         return
+    arrays = (raw.per_step_accepted, raw.per_step_drafted, raw.per_step_verified)
+    if len({len(values) for values in arrays if values is not None}) > 1:
+        warnings.warn(
+            "Ignoring speculative per-step counters with mismatched lengths.",
+            stacklevel=2,
+        )
+        # Keep independent summaries and leave the captured response intact for replay.
+        raw = raw.model_copy(
+            update={
+                "per_step_accepted": None,
+                "per_step_drafted": None,
+                "per_step_verified": None,
+            }
+        )
     steps = raw.num_spec_steps
     accepted = raw.num_accepted_draft_tokens
     drafted = raw.num_draft_tokens

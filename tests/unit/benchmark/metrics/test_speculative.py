@@ -675,6 +675,31 @@ def test_detailed_measurements_are_not_reconciled(overrides):
 
 
 @pytest.mark.regression
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"per_step_drafted": [2, 2]},
+        {"per_step_verified": [1]},
+        {"per_step_accepted": [1]},
+        {"per_step_accepted": None, "per_step_verified": []},
+    ],
+)
+def test_misaligned_steps_preserve_summary_and_raw_response(overrides):
+    """Skip inconsistent details without affecting another request in the same run.
+
+    ## WRITTEN BY AI ##
+    """
+    valid = _detailed_request()
+    mismatched = _detailed_request(**overrides)
+    original = mismatched.response_metrics.model_dump()
+    summary = _detailed_request(per_step_accepted=None, per_step_drafted=None)
+    with pytest.warns(UserWarning, match="mismatched lengths"):
+        entries = _compile([valid, mismatched])
+    assert entries == _compile([valid, summary])
+    assert mismatched.response_metrics.model_dump() == original
+
+
+@pytest.mark.regression
 @pytest.mark.parametrize("field", ["per_step_accepted", "per_step_drafted"])
 def test_missing_details_preserve_available_metrics(field):
     """Missing arrays only omit computations that require their inputs.
